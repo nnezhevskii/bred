@@ -9,12 +9,14 @@ import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.org.nnezh.ICGenerator.LLTACElement
 import org.nnezh.org.nnezh.ICGenerator.LLTACFunc
 import org.nnezh.org.nnezh.ICGenerator.LLTACGlobalStaticArray
+import org.nnezh.org.nnezh.ICGenerator.LLTACGlobalScalar
 import org.nnezh.org.nnezh.ICGenerator.LLTACInstruction
 import org.nnezh.org.nnezh.ICGenerator.LLTACLabel
 import org.nnezh.org.nnezh.ICGenerator.LLTACOperation
 import org.nnezh.org.nnezh.ICGenerator.LLTACOperation.*
 import org.nnezh.org.nnezh.ICGenerator.LLTACRetInstruction
 import org.nnezh.org.nnezh.ICGenerator.Operand
+import org.nnezh.bred.common.CallTargetKind
 import org.nnezh.org.nnezh.ICGenerator.Operand.Variable
 import org.nnezh.org.nnezh.ICGenerator.Operand.TypeConst
 
@@ -104,6 +106,14 @@ internal class TACTestingFramework(private val types: ProgramGlobalContext,
             assertEquals(initializers, it.initialValues, "array initializers")
         }
         return Operand.Variable(array.name, array.type)
+    }
+
+    fun expectGlobalScalar(baseName: String, type: TypeSign, initialValue: Operand) {
+        expectNext<LLTACGlobalScalar> {
+            assertGeneratedName(it.name, "global_${baseName}_")
+            assertEquals(type, it.type)
+            assertEquals(initialValue, it.initialValue)
+        }
     }
 
     fun expectFunc(name: String, returnType: TypeSign) {
@@ -316,12 +326,13 @@ internal class TACTestingFramework(private val types: ProgramGlobalContext,
         returnType: TypeSign,
         argumentCount: Int,
         localName: String? = null,
+        kind: CallTargetKind = CallTargetKind.FUNCTION,
     ): Operand.Variable =
         expectDestination(
             LLTACOperation.LLTAC_CALL,
             localName?.let { "local_${it}_" } ?: "var",
             returnType,
-            Operand.FunctionCall(name, returnType),
+            Operand.FunctionCall(name, returnType, kind),
             Operand.IntConst(argumentCount.toLong()),
         )
 
@@ -332,10 +343,17 @@ internal class TACTestingFramework(private val types: ProgramGlobalContext,
         type: TypeSign,
         vararg args: Operand.Variable,
         local: String? = null,
+        kind: CallTargetKind = CallTargetKind.FUNCTION,
     ): Operand.Variable {
         args.forEach { expectCallArgument(it) }
-        return expectCall(name, type, args.size, local)
+        return expectCall(name, type, args.size, local, kind)
     }
+
+    fun productCall(name: String, type: TypeSign, vararg args: Variable, local: String? = null): Variable =
+        valueCall(name, type, *args, local = local, kind = CallTargetKind.PRODUCT_CONSTRUCTOR)
+
+    fun variantCall(name: String, type: TypeSign, vararg args: Variable, local: String? = null): Variable =
+        valueCall(name, type, *args, local = local, kind = CallTargetKind.SUM_CONSTRUCTOR)
 
     fun printLine(value: Operand.Variable) {
         expectCallArgument(value)

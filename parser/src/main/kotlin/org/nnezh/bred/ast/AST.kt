@@ -1,6 +1,7 @@
 package org.nnezh.bred.ast
 
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.lexer.Position
 
 data class ProgramRoot(
     val functions: MutableList<FunctionDeclAstNode>,
@@ -57,9 +58,10 @@ data class FunctionArgument(
     val name: String,
     val type: TypeSign,
     val isArray: Boolean = false,
+    val namePosition: Position? = null,
 ): ASTNode
 
-data class BlockAstNode(val statements: List<StatementAstNode>) : ASTNode
+data class BlockAstNode(val statements: List<StatementAstNode>) : StatementAstNode
 
 data class WhenBranchAstNode(
     val condition: ExpressionASTNode?,
@@ -93,9 +95,12 @@ data class ArrayDeclarationASTNode(
     val isMutable: Boolean,
 ) : DeclareVariableASTNode
 
+enum class AssignmentOrigin { SOURCE, FOR_INCREMENT }
+
 data class AssignmentStatementAstNode(
     val lValue: ExpressionASTNode,
     val rValue: ExpressionASTNode,
+    val origin: AssignmentOrigin = AssignmentOrigin.SOURCE,
 ) : StatementAstNode
 
 data class CallFunctionStatementAstNode(

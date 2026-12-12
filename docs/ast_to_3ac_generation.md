@@ -24,11 +24,15 @@ The generator requires:
 - `ProgramGlobalContext`, with concrete type, constructor, product, sum, and
   extern/function metadata;
 - `expressionTypes`, the identity-based semantic type table produced by
-  semantic analysis.
+  semantic analysis;
+- `resolvedSymbols`, the identity-based binding table for the same AST;
+- `resolvedCalls`, the identity-based table of selected call signatures and
+  target kinds, including bare nullary constructor expressions.
 
 The generator does not redo semantic validation. It assumes semantic analysis
 has already rejected bad lvalues, wrong branch coverage, unknown fields,
-wrong constructor arguments, and unsupported value-producing `when` usage.
+wrong constructor arguments. General expression `when` is still rejected by
+lowering, including Unit-valued expression positions; statement `when` works.
 
 ## 2. Core 3AC Structures
 
@@ -41,6 +45,7 @@ Every generated item implements `LLTACElement`:
 | `LLTACInstruction(opcode, destination, arg1, arg2)` | Ordinary 3AC instruction. |
 | `LLTACRetInstruction(value)` | Return instruction. `value == null` means `Unit`. |
 | `LLTACGlobalStaticArray(name, type, size, initialValues)` | Top-level static array declaration. |
+| `LLTACGlobalScalar(name, type, initialValue)` | Top-level primitive constant storage. |
 
 `Operand` variants:
 
@@ -49,7 +54,7 @@ Every generated item implements `LLTACElement`:
 | `Variable(name, type)` | Left and right value. Used for locals, params, fields by name, arrays, and owner paths such as `person.address`. |
 | `IntConst`, `LongConst`, `DoubleConst`, `BoolConst`, `StringConst` | Literal right values. |
 | `TypeConst(type)` | Metadata operand for struct and sum definitions. |
-| `FunctionCall(name, type)` | Function/constructor target for `CALL`. |
+| `FunctionCall(name, type, kind)` | Selected `FUNCTION`, `PRODUCT_CONSTRUCTOR`, or `SUM_CONSTRUCTOR` target for `CALL`. |
 | `Label(label)` | Jump target. |
 
 Temporary names come from `TACNameEmitter`:
@@ -60,6 +65,13 @@ Temporary names come from `TACNameEmitter`:
 The emitter is shared across the whole `LLTACGenerator` instance. Numbering is
 therefore deterministic for one traversal but intentionally not scoped per
 function.
+
+User storage names come from explicit `SymbolId.toTacName()`, independently of
+diagnostic `toString()`: `param_<name>_<id>`, `local_<name>_<id>`, and
+`global_<name>_<id>`. These namespaces are distinct from temporaries, including
+when the source contains `var3` or a later local declaration named `var4`.
+TAC preserves source spelling; portable C identifiers are allocated by the
+C backend, without changing field names or call targets.
 
 ## 3. Global Traversal Order
 
@@ -84,11 +96,10 @@ ordinary functions and remove runtime relevance from raw typeclass constructs.
 For every `FunctionDeclAstNode`:
 
 1. `localVariableTypes` is cleared.
-2. The function name is registered in `mangledFunctions` under the source name.
-3. `LLTACFunc(functionName, resultType)` is emitted.
-4. Each argument is put into `localVariableTypes`.
-5. Each argument emits `GET_PARAM name:type`.
-6. The function body is lowered.
+2. `LLTACFunc(functionName, resultType)` is emitted.
+3. Each argument is put into `localVariableTypes` using its resolved TAC name.
+4. Each argument emits `GET_PARAM name:type`.
+5. The function body is lowered. Calls use analyzer-selected `resolvedCalls`.
 
 Current function name mangling inside `LLTACGenerator` is identity:
 `mangleFunctionName(function) = function.name`. Generic and instance method
@@ -117,8 +128,8 @@ AST node. This is important for resolved/instantiated generic products.
 Edge cases:
 
 - mutability is not represented in 3AC; it is semantic-only;
-- product constructor calls are ordinary `CALL` instructions and are recognized
-  later by the C backend when call name equals destination type name.
+- product constructor calls use `CALL` with an explicit `PRODUCT_CONSTRUCTOR`
+  target kind selected during semantic analysis.
 
 ### 5.2 Sum Types
 
@@ -159,10 +170,11 @@ happen.
 
 ## 6. Global Variables
 
-Only top-level static arrays lower to 3AC:
+Top-level arrays and primitive scalar constants lower to explicit storage:
 
 ```text
-global values:Array[3] [1:Int, 2:Int, 3:Int]
+global values:Array<Int>[3] [1:Int, 2:Int, 3:Int]
+global limit:Int = 7:Int
 ```
 
 Rules:
@@ -172,13 +184,10 @@ Rules:
 - initializer is accepted only when it is an array literal;
 - initializer elements may be literal `Boolean`, `Double`, `Int`, `Long`, or
   `String`;
-- non-literal global array initializer elements throw a TAC generation error;
-- scalar top-level variables are currently ignored by 3AC generation.
-
-Completeness note: semantic analysis supports top-level scalar constants, but
-this layer does not emit C storage for them. A referenced scalar global can
-therefore escape as an undeclared C identifier later. Top-level arrays are the
-only active global storage path.
+- unary numeric `-` and Boolean `!` are evaluated for scalar/array constants;
+- integer overflow in that evaluation is diagnosed;
+- other global initializer expressions throw a TAC generation error;
+- scalar globals emit `LLTACGlobalScalar` and use the same symbol ID at reads.
 
 ## 7. Statements
 
@@ -304,7 +313,11 @@ endLabel:
 The generator simply visits `desugaredContent`.
 
 The active desugaring is documented in `docs/grammar.md`; the generator does
-not know original `for` bounds.
+not know original `for` bounds. The user body is a nested `BlockAstNode` and
+the following assignment carries `AssignmentOrigin.FOR_INCREMENT`. Cloning,
+resolution, and specialization preserve that origin. Flow analysis recognizes
+returning blocks and exempts only the synthetic step from unreachable-source
+checks; a source assignment after returning branches still produces an error.
 
 ### 7.9 Return Statement
 
@@ -320,6 +333,8 @@ RET Unit
 <expr into tmp>
 RET tmp:Type
 ```
+
+For `return g()` with Unit result, lowering emits CALL without destination followed by RET Unit; no void temporary is materialized.
 
 The explicit/synthetic flag is not represented in 3AC. Control-flow checks have
 already happened in semantic analysis.
@@ -443,10 +458,12 @@ finalVariable = variableName
 For a visible zero-argument constructor, such as a nullary sum variant:
 
 ```text
-CALL dest:OwnerType Constructor:OwnerType 0:Int
+CALL dest:OwnerType Constructor:OwnerType[SUM_CONSTRUCTOR] 0:Int
 ```
 
-The constructor path requires a destination.
+The selected target comes from `resolvedCalls`, after ordinary bindings have
+been checked in `resolvedSymbols`. Product nullary constructors use
+`PRODUCT_CONSTRUCTOR` instead. Neither path re-resolves the source name.
 
 ### 8.3 Binary Expression
 
@@ -507,12 +524,12 @@ PARAM tmp2:T2
 CALL dest:Result functionName:Result 2:Int
 ```
 
-Name resolution:
-
-- `mangledFunctions[sourceName]` is used when available;
-- otherwise the AST call name is emitted;
-- product and sum constructor calls are still `CALL`; C generation interprets
-  them using destination type plus metadata.
+The selected signature and target kind come from `resolvedCalls[expression]`.
+TAC records the signature name, actual return type, and kind independently of
+the optional destination. Missing call facts are a lowering error. A function
+sharing a constructor's name remains a `FUNCTION`, including discarded calls.
+Constructor operands include `[PRODUCT_CONSTRUCTOR]` or `[SUM_CONSTRUCTOR]` in
+their textual representation; ordinary function operands retain `name:Type`.
 
 Calls in statement position have an empty destination and retain their return type.
 
@@ -587,7 +604,7 @@ Statement-form `WhenStatementAstNode` is supported as described above.
 | `BlockAstNode` | Concatenates statement lowering. |
 | `ScalarVariableInitializationASTNode` | Emits initializer and optional assign. |
 | `ArrayDeclarationASTNode` | Emits `ALLOC` and initializer stores. |
-| `DeclareGlobalVariableASTNode` | Emits only top-level static arrays; scalar globals ignored. |
+| `DeclareGlobalVariableASTNode` | Emits global static arrays or primitive scalar constants. |
 | `AssignmentStatementAstNode` | Dispatches to variable, array element, or field store. |
 | `CallFunctionStatementAstNode` | Emits a `CALL` with the expression's result type and an empty destination. |
 | `ReturnFunctionStatementAstNode` | Emits `RET`. |

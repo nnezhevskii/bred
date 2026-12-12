@@ -3,6 +3,7 @@ package org.nnezh.org.nnezh.compiler
 import org.nnezh.org.nnezh.ICGenerator.LLTACElement
 import org.nnezh.org.nnezh.ICGenerator.LLTACFunc
 import org.nnezh.org.nnezh.ICGenerator.LLTACGlobalStaticArray
+import org.nnezh.org.nnezh.ICGenerator.LLTACGlobalScalar
 import org.nnezh.org.nnezh.ICGenerator.LLTACInstruction
 import org.nnezh.org.nnezh.ICGenerator.LLTACLabel
 import org.nnezh.org.nnezh.ICGenerator.LLTACOperation
@@ -11,6 +12,7 @@ import org.nnezh.org.nnezh.ICGenerator.LeftValue
 import org.nnezh.org.nnezh.ICGenerator.Operand
 import org.nnezh.org.nnezh.ICGenerator.RightValue
 import org.nnezh.bred.common.TypeNames
+import org.nnezh.bred.common.CallTargetKind
 import org.nnezh.bred.common.TypeSign
 import java.util.Collections.singletonList
 
@@ -24,10 +26,16 @@ class CTranspile {
 
     private var firstFunctionWasProceeded: Boolean = false
     private var sumDefinitions: Map<String, SumDefinition> = emptyMap()
+    private var functionNames: Map<String, String> = emptyMap()
+    private var currentFunctionIsMain: Boolean = false
 
-    fun compile(instructions: List<LLTACElement>): List<String> {
+    fun compile(instructions: List<LLTACElement>): List<String> = compilePrepared(CVariableNames.lower(instructions))
+
+    private fun compilePrepared(instructions: List<LLTACElement>): List<String> {
         firstFunctionWasProceeded = false
+        currentFunctionIsMain = false
         sumDefinitions = collectSumDefinitions(instructions)
+        functionNames = allocateFunctionNames(instructions)
         val context = Context(instructions)
         val cCode = collectStructDefinitions(instructions)
             .map { renderStructDefinition(it) }
@@ -35,6 +43,9 @@ class CTranspile {
         cCode.addAll(collectGlobalStaticArrays(instructions)
             .map { renderGlobalStaticArray(it) }
         )
+        cCode.addAll(instructions.filterIsInstance<LLTACGlobalScalar>().map {
+            "${typeToStringInInitialization(it.type)} ${it.name} = ${renderGlobalInitializer(it.initialValue, it.type)};"
+        })
         cCode.addAll(collectFunctionHeaders(instructions)
             .map { renderPrototype(it) }
         )
@@ -46,14 +57,44 @@ class CTranspile {
                     }
 
                     is LLTACGlobalStaticArray -> skipGlobalStaticArray(context)
+                    is LLTACGlobalScalar -> { context.consume(); emptyList() }
                     is LLTACRetInstruction -> parseReturnInstruction(context)
                     is LLTACInstruction -> parseInstruction(context)
                     is LLTACLabel -> parseLabel(context)
                 }
             )
         }
-        cCode.add("}")
+        if (firstFunctionWasProceeded) cCode.add("}")
         return cCode
+    }
+
+    private fun allocateFunctionNames(instructions: List<LLTACElement>): Map<String, String> {
+        val occupied = mutableSetOf<String>()
+        instructions.forEach { element ->
+            when (element) {
+                is LLTACFunc -> occupied.add(element.name)
+                is LLTACGlobalStaticArray -> occupied.add(element.name)
+                is LLTACGlobalScalar -> occupied.add(element.name)
+                is LLTACInstruction -> listOf(element.destination, element.arg1, element.arg2).forEach { operand ->
+                    when (operand) {
+                        is Operand.Variable -> occupied.add(operand.name.substringBefore('.'))
+                        is Operand.TypeConst -> occupied.add(operand.type.toManglePart())
+                        is Operand.FunctionCall -> occupied.add(operand.name)
+                        else -> {}
+                    }
+                }
+                else -> {}
+            }
+        }
+        var next = 0
+        return instructions.filterIsInstance<LLTACFunc>().associate { function ->
+            val name = if (isMainFunction(function.name)) "main" else {
+                var candidate: String
+                do { candidate = "bred_fn_${next++}" } while (!occupied.add(candidate))
+                candidate
+            }
+            function.name to name
+        }
     }
 
     private fun collectFunctionHeaders(instructions: List<LLTACElement>): List<FunctionHeader> {
@@ -96,6 +137,7 @@ class CTranspile {
 
             val type = instruction.expectTypeConst(instruction.destination, "destination").type
             val fields = mutableListOf<Operand.Variable>()
+            var closed = false
             index++
             while (index < instructions.size) {
                 val fieldInstruction = instructions[index] as? LLTACInstruction
@@ -106,6 +148,7 @@ class CTranspile {
                         index++
                     }
                     LLTACOperation.LLTAC_STRUCT_DEF_END -> {
+                        closed = true
                         definitions.add(StructDefinition(type, fields))
                         index++
                         break
@@ -115,6 +158,7 @@ class CTranspile {
                     )
                 }
             }
+            if (!closed) throw CTranspileException("Malformed struct definition '${type.name}': missing STRUCT_DEF_END")
         }
         return definitions
     }
@@ -185,10 +229,13 @@ class CTranspile {
 
     private fun renderFunctionSignature(header: FunctionHeader): String =
         if (isMainFunction(header.name)) {
+            if (header.params.isNotEmpty() || (!header.returnType.isIntType() && !header.returnType.isUnitType())) {
+                throw CTranspileException("Bred main must have no parameters and return Int or Unit")
+            }
             "int main(int size, char** arg)"
         } else {
             val params = header.params.joinToString(",") { (name, type) -> "${typeToStringInArguments(type)} $name" }
-            "${typeToStringInArguments(header.returnType)} ${header.name}($params)"
+            "${typeToStringInArguments(header.returnType)} ${functionNames.getValue(header.name)}($params)"
         }
 
     private fun parseLabel(context: Context): List<String> {
@@ -210,10 +257,9 @@ class CTranspile {
                 val dest = instruction.expectLeftValue(instruction.destination, "destination").asLeftValue()
                 val value = instruction.expectRightValue(instruction.arg1, "arg1").asRightValue()
 
-                // TODO change it
-                if (destination.type.isStringType()) {
+                if (destination.type.isStringType() && instruction.arg1 is Operand.StringConst) {
                     val escaped = escapeCString(value)
-                    cCode.add("$dest = create_string(\"$escaped\", strlen(\"$escaped\"));")
+                    cCode.add("$dest = create_string(\"$escaped\", sizeof(\"$escaped\") - 1);")
                 } else {
                     cCode.add("$dest = $value;")
                 }
@@ -238,28 +284,31 @@ class CTranspile {
             }
 
             LLTACOperation.LLTAC_CALL -> {
-                val callingFunctionName = instruction.expectFunctionCall(instruction.arg1, "arg1").name
+                val target = instruction.expectFunctionCall(instruction.arg1, "arg1")
+                val callingFunctionName = target.name
                 val destination = instruction.destination as? LeftValue
-                val destinationVariable = instruction.destination as? Operand.Variable
-                val amountOfArgs: Int = instruction.expectIntConst(instruction.arg2, "arg2").value.toInt()
+                val count = instruction.expectIntConst(instruction.arg2, "arg2").value
+                if (count < 0 || count > instructionIndex) throw CTranspileException("invalid CALL argument count: $count")
+                val amountOfArgs = count.toInt()
                 val paramInstructions = (1.until(amountOfArgs + 1))
                     .map { i ->
-                        (((context.top(-i - 1) as LLTACInstruction).destination) as Operand.Variable).name
+                        val param = context.top(-i - 1) as? LLTACInstruction
+                        if (param?.opcode != LLTACOperation.LLTAC_PARAM) {
+                            throw CTranspileException("expected PARAM before CALL '$callingFunctionName'")
+                        }
+                        param.expectVariable(param.destination, "PARAM destination").name
                     }
                 val args: String = paramInstructions.reversed().joinToString(",")
                 val argNames = paramInstructions.reversed()
-                val sumConstructor = destinationVariable?.let { variable ->
-                    sumDefinitions[variable.type.name]?.variants?.get(callingFunctionName)
-                }
-
-                val callingFunctionStr = when {
-                    destinationVariable != null && sumConstructor != null ->
-                        renderSumConstructor(destinationVariable.type, sumConstructor, argNames)
-                    destinationVariable != null &&
-                        destinationVariable.type.isProductType() &&
-                        callingFunctionName == destinationVariable.type.name ->
-                        "(${typeToStringInInitialization(destinationVariable.type)}){$args}"
-                    else -> "$callingFunctionName(${args})"
+                val callingFunctionStr = when (target.kind) {
+                    CallTargetKind.SUM_CONSTRUCTOR -> {
+                        val variant = sumDefinitions[target.type.name]?.variants?.get(callingFunctionName)
+                            ?: throw CTranspileException("Missing sum constructor metadata for '${target.type.render()}.$callingFunctionName'")
+                        renderSumConstructor(target.type, variant, argNames)
+                    }
+                    CallTargetKind.PRODUCT_CONSTRUCTOR ->
+                        "(${typeToStringInInitialization(target.type)}){$args}"
+                    CallTargetKind.FUNCTION -> "${functionNames[callingFunctionName] ?: callingFunctionName}(${args})"
                 }
                 var finalLine = callingFunctionStr
                 destination?.let {
@@ -410,7 +459,8 @@ class CTranspile {
     private fun parseReturnInstruction(context: Context): List<String> {
         val top = context.consume() as LLTACRetInstruction
 
-        val returnInstruction: String = top.value?.let { "return ${it.first};" } ?: "return;"
+        val returnInstruction: String = top.value?.let { "return ${it.first};" }
+            ?: if (currentFunctionIsMain) "return 0;" else "return;"
 
         return listOf(
             returnInstruction
@@ -462,6 +512,9 @@ class CTranspile {
             else -> throw CTranspileException("Unsupported simple TAC opcode ${instruction.opcode} in instruction: $instruction")
         }
 
+        if (instruction.arg1?.type?.isStringType() == true && instruction.arg2?.type?.isStringType() == true) {
+            return "${left}=bred_compare_string(${arg1},${arg2})${command}0;"
+        }
         return "${left}=${arg1}${command}${arg2};"
     }
 
@@ -499,12 +552,13 @@ class CTranspile {
     private fun renderGlobalInitializer(operand: Operand, elementType: TypeSign): String =
         if (elementType.isStringType() && operand is Operand.StringConst) {
             val escaped = escapeCString(operand.value)
-            """{"$escaped", ${operand.value.length}}"""
+            """{"$escaped", sizeof("$escaped") - 1}"""
         } else {
             (operand as RightValue).asRightValue()
         }
 
     private fun renderSumConstructor(type: TypeSign, variant: SumVariant, args: List<String>): String {
+        if (variant.fields.size != args.size) throw CTranspileException("Wrong argument count for constructor '${variant.name}'")
         val assignments = mutableListOf(".tag = ${variant.tag}")
         variant.fields.zip(args).forEach { (field, arg) ->
             assignments.add(".${field.name} = $arg")
@@ -521,6 +575,7 @@ class CTranspile {
                     '\n' -> append("\\n")
                     '\r' -> append("\\r")
                     '\t' -> append("\\t")
+                    '\u0000' -> append("\\000")
                     else -> append(char)
                 }
             }
@@ -533,14 +588,15 @@ class CTranspile {
     private fun parseFunc(context: Context): List<String> {
         val top = context.top as LLTACFunc
         val (name, type) = top.name to top.type
+        currentFunctionIsMain = isMainFunction(name)
         context.consume()
 
         val params = mutableListOf<Pair<String, TypeSign>>()
-        while ((context.top as? LLTACInstruction)?.opcode == LLTACOperation.LLTAC_GET_PARAM) {
+        while (!context.eof && (context.top as? LLTACInstruction)?.opcode == LLTACOperation.LLTAC_GET_PARAM) {
             val arg: Operand.Variable = (context.consume() as LLTACInstruction).destination as Operand.Variable
             params.add(arg.name to arg.type)
         }
-        // TODO: добавить семантическую проверку, или воркэраунд для функции main
+        // TODO: move the main signature check from renderFunctionSignature to semantic analysis.
         if (isMainFunction(name)) {
             return listOf(
                 "int main(int size, char** arg) {", "init_runtime();"

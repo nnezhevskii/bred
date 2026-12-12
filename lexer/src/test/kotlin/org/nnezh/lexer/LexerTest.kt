@@ -124,7 +124,7 @@ class LexerTest {
     fun `integer literals are parsed with their numeric value`() {
         val tokens = meaningfulTokens("0 7 42 1000000")
         val literals = tokens.map { assertInstanceOf(Token.Literal.IntLiteral::class.java, it) }
-        assertEquals(listOf(0, 7, 42, 1_000_000), literals.map { it.value })
+        assertEquals(listOf(0L, 7L, 42L, 1_000_000L), literals.map { it.value })
     }
 
     @Test

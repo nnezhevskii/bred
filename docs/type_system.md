@@ -93,7 +93,6 @@ source
 -> TemplateInstantiator
 -> ProgramContextCollector
 -> ProgramTypeResolver
--> ProgramContextCollector
 -> SemanticAnalyzer
 -> LLTACGenerator
 -> CTranspile
@@ -101,6 +100,13 @@ source
 
 Template instantiation is skipped for non-template-only parser or analyzer
 tests, but `ProgramTypeResolver` still runs before semantic analysis.
+
+The final analyzer and lowering share the context collected immediately before
+the final resolver. Lowering receives `expressionTypes`, `resolvedSymbols`, and
+`resolvedCalls` from that analysis. The last table stores selected signatures
+and call kinds, including nullary constructor references, so the C backend does
+not infer constructors from names. These maps belong to the exact final AST
+instances; cloning or replacing nodes requires analysis again.
 
 Unknown concrete types are rejected during resolution. Generic names resolve
 only when they are present in the current generic scope.

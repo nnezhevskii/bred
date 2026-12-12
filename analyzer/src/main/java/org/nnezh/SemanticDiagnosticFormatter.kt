@@ -14,6 +14,7 @@ import org.nnezh.bred.ast.DoubleLiteralExpressionASTNode
 import org.nnezh.bred.ast.ExpressionASTNode
 import org.nnezh.bred.ast.FieldAccessChainExpressionASTNode
 import org.nnezh.bred.ast.FunctionCallExpressionASTNode
+import org.nnezh.bred.ast.FunctionArgument
 import org.nnezh.bred.ast.FunctionDeclAstNode
 import org.nnezh.bred.ast.IfStatementAstNode
 import org.nnezh.bred.ast.IntLiteralExpressionASTNode
@@ -51,7 +52,7 @@ class SemanticDiagnosticFormatter {
             is SemanticDiagnosticDetail.UnknownVariable ->
                 "unknown variable '${detail.name}'."
             is SemanticDiagnosticDetail.VariableRedeclaration ->
-                "variable '${detail.name}' is already declared in this scope."
+                "variable '${detail.name}' is already declared in this scope${detail.previousPosition?.let { " at $it" }.orEmpty()}."
             is SemanticDiagnosticDetail.ImmutableAssignment ->
                 "cannot assign to immutable variable '${detail.name}'."
             is SemanticDiagnosticDetail.TypeMismatch ->
@@ -120,6 +121,7 @@ class SemanticDiagnosticFormatter {
 
     private fun ASTNode.position(): Position? =
         when (this) {
+            is FunctionArgument -> namePosition
             is VariableExpressionASTNode -> token.position
             is BinaryExpressionASTNode -> operator.position
             is UnaryExpressionASTNode -> operator.position

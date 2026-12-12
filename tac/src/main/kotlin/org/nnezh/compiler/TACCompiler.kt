@@ -46,6 +46,7 @@ class TACCompilerImpl : TACCompiler {
         return LLTACGenerator(
             typeTable = analysis.expressionTypes,
             resolvedSymbols = analysis.resolvedSymbols,
+            resolvedCalls = analysis.resolvedCalls,
             globalContext = instantiatedContext).build(resolvedInstantiatedRoot)
     }
 }

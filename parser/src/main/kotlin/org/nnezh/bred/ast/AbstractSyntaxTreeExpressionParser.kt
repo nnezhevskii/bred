@@ -96,6 +96,11 @@ class AbstractSyntaxTreeExpressionParser(
         val token = context.top()
         return if (token is Token.Operator.Minus || token is Token.Operator.Not) {
             val op = context.consumeToken() as Token.Operator
+            val magnitude = context.top() as? Token.Literal.IntLiteral
+            if (op is Token.Operator.Minus && magnitude?.value == Int.MAX_VALUE.toLong() + 1) {
+                context.consumeToken()
+                return IntLiteralExpressionASTNode(Int.MIN_VALUE)
+            }
             UnaryExpressionASTNode(op.toLocatedUnaryOperator(), parseUnary(context))
         } else {
             parsePrimary(context)
@@ -105,6 +110,9 @@ class AbstractSyntaxTreeExpressionParser(
     private fun Raise<ASTError>.parsePrimary(context: TokensContext): ExpressionASTNode =
         when (val token = context.top()) {
             is Token.Literal.IntLiteral -> {
+                if (token.value !in 0..Int.MAX_VALUE.toLong()) {
+                    raise(ASTError("Int literal out of range: ${token.lexeme} at ${token.position}"))
+                }
                 context.consumeToken()
                 IntLiteralExpressionASTNode(token.value.toInt())
             }

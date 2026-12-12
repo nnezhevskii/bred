@@ -93,8 +93,16 @@ String readString() {
 }
 
 void println(String str) {
-    if (str.data) printf("%s\n", str.data);
-    else printf("\n");
+    if (str.data) fwrite(str.data, 1, str.length, stdout);
+    putchar('\n');
+}
+
+// Strings are UTF-8 byte sequences; comparison includes embedded NUL bytes.
+int bred_compare_string(String left, String right) {
+    size_t common = left.length < right.length ? left.length : right.length;
+    int compared = common ? memcmp(left.data, right.data, common) : 0;
+    if (compared) return compared;
+    return (left.length > right.length) - (left.length < right.length);
 }
 
 static size_t get_int_string_len(int val) {
@@ -122,7 +130,8 @@ int readInt() {
 #else
     if (scanf("%d", &val) != 1) {
 #endif
-        while (getchar() != '\n');
+        int next;
+        while ((next = getchar()) != '\n' && next != EOF) { }
     }
     return val;
 }

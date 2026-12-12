@@ -10,6 +10,7 @@ import org.nnezh.bred.ast.ArrayDeclarationASTNode
 import org.nnezh.bred.ast.ArrayElementAccessASTNode
 import org.nnezh.bred.ast.ArrayInitializationExpressionASTNode
 import org.nnezh.bred.ast.AssignmentStatementAstNode
+import org.nnezh.bred.ast.AssignmentOrigin
 import org.nnezh.bred.ast.BinaryExpressionASTNode
 import org.nnezh.bred.ast.BlockAstNode
 import org.nnezh.bred.ast.BooleanLiteralExpressionASTNode
@@ -44,6 +45,10 @@ import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.ast.WhenStatementAstNode
 import org.nnezh.bred.ast.WhileStatementAstNode
 import org.nnezh.bred.common.FunctionSignature
+import org.nnezh.bred.common.CallTargetKind
+import org.nnezh.bred.common.ResolvedCallTarget
+import org.nnezh.bred.context.ConstructorKind
+import org.nnezh.bred.context.ConstructorMeta
 import org.nnezh.bred.common.SymbolId
 import org.nnezh.bred.common.SymbolIdGenerator
 import org.nnezh.bred.common.TypeRef
@@ -63,6 +68,7 @@ data class SemanticAnalysisResult(
     val warnings: List<SemanticError.SemanticWarning>,
     val expressionTypes: Map<ExpressionASTNode, TypeSign>,
     val resolvedSymbols: Map<ASTNode, SymbolId>,
+    val resolvedCalls: Map<ExpressionASTNode, ResolvedCallTarget>,
 )
 
 class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
@@ -117,12 +123,13 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     warnings = it,
                     expressionTypes = scope.expressionTypesSnapshot(),
                     resolvedSymbols = scope.resolvedSymbols,
+                    resolvedCalls = IdentityHashMap(scope.resolvedCalls),
                 ).right()
             },
         )
     }
 
-    private fun visit(node: ASTNode, scope: Scope): Either<List<SemanticError>, List<SemanticError.SemanticWarning>> {
+    private fun visit(node: ASTNode, scope: Scope, arrayInitializerAllowed: Boolean = false): Either<List<SemanticError>, List<SemanticError.SemanticWarning>> {
         when (node) {
             is ProgramRoot -> {
                 val criticalErrors = mutableListOf<SemanticError>()
@@ -197,18 +204,6 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
 
             is DeclareGlobalVariableASTNode -> {
                 val warnings = mutableListOf<SemanticError.SemanticWarning>()
-                declareVariable(
-                    node = node,
-                    name = node.name,
-                    id = idGenerator.nextGlobal(node.name), // или nextGlobal для глобальной
-                    type = node.scopeType(),
-                    isMutable = node.isMutable,
-                    scope = scope,
-                    warnings = warnings,
-                ).fold(
-                    ifLeft = { return it.left() },
-                    ifRight = {}
-                )
 
                 val declaredType = requireNotNull(node.type) { "global variable type is required" }
                 val arraySize = node.size
@@ -216,7 +211,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                 node.expression?.let { initializer ->
                     scope.beginInitializing(node.name)
                     try {
-                        visit(initializer, scope).fold(
+                        visit(initializer, scope, arrayInitializerAllowed = arraySize != null).fold(
                             ifLeft = { return it.left() },
                             ifRight = { warnings.addAll(it) }
                         )
@@ -278,7 +273,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     type = node.scopeType(),
                     isMutable = node.isMutable,
                     warnings = warnings,
-                )
+                ).fold(ifLeft = { return it.left() }, ifRight = {})
 
                 return warnings.right()
             }
@@ -347,6 +342,10 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             }
 
             is ArrayInitializationExpressionASTNode -> {
+                if (!arrayInitializerAllowed) {
+                    return listOf(TypeSemanticError(node, SemanticErrorType.TYPE_CHECKER_INCOMPATIBLE_TYPES,
+                        ControlFlow("array initializer is only supported in an array declaration."))).left()
+                }
                 val warnings = mutableListOf<SemanticError.SemanticWarning>()
                 node.args.forEach { arg ->
                     visit(arg, scope).fold(
@@ -471,7 +470,9 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     val constructors = globalContext.constructorsByName(node.token.lexeme)
                         .filter { it.arguments.isEmpty() }
                     if (constructors.size == 1) {
-                        scope.put(node, constructors.single().resultType)
+                        val constructor = constructors.single()
+                        scope.put(node, constructor.resultType)
+                        scope.resolvedCalls[node] = constructor.resolvedTarget()
                         return emptyList<SemanticError.SemanticWarning>().right()
                     }
 
@@ -567,7 +568,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                 node.expression?.let { initializer ->
                     scope.beginInitializing(node.name)
                     try {
-                        visit(initializer, scope).fold(
+                        visit(initializer, scope, arrayInitializerAllowed = true).fold(
                             ifLeft = { error -> return error.left() },
                             ifRight = { initializerWarnings ->
                                 val expectedSize = node.size
@@ -614,25 +615,12 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     type = node.type.asArrayType(),
                     isMutable = node.isMutable,
                     warnings = warnings,
-                )
+                ).fold(ifLeft = { return it.left() }, ifRight = {})
                 return warnings.right()
             }
 
             is ScalarVariableInitializationASTNode -> {
                 val warnings = mutableListOf<SemanticError.SemanticWarning>()
-                val pair = scope.findVariable(node.name)
-                if (pair != null) {
-                    if (pair.second == 0) {
-                        return singletonList(
-                            TypeSemanticError(
-                                node,
-                                SemanticErrorType.VARIABLE_REDECLARATION,
-                                VariableRedeclaration(node.name)
-                            )
-                        ).left()
-                    }
-                    warnings.add(SemanticWarning(node, SemanticErrorType.VARIABLE_OVERSHADOW))
-                }
 
                 scope.beginInitializing(node.name)
                 try {
@@ -666,12 +654,12 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     type = node.type,
                     isMutable = node.isMutable,
                     warnings = warnings,
-                )
+                ).fold(ifLeft = { return it.left() }, ifRight = {})
                 return warnings.right()
             }
 
             is ForStatementAstNode -> {
-                return visit(node.desugaredContent, scope.withControlFlowChecks(false))
+                return visit(node.desugaredContent, scope)
             }
 
             is IfStatementAstNode -> {
@@ -768,6 +756,9 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
 
             is FieldAccessChainExpressionASTNode -> {
                 val warnings = mutableListOf<SemanticError.SemanticWarning>()
+                if (scope.isInitializing(node.root)) {
+                    return listOf(VariableScopeSemanticError(node, SemanticErrorType.UNKNOWN_VARIABLE, UnknownVariable(node.root))).left()
+                }
                 // TODO What about SomeMethod().counter. << ... Can be not only variables here but also methods
 
                 val target = fieldAccessTarget(node, scope)
@@ -795,7 +786,8 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
     private data class VariableBinding(
         val id: SymbolId,
         val type: TypeSign,
-        val isMutable: Boolean
+        val isMutable: Boolean,
+        val declaration: ASTNode,
     )
 
     private data class FunctionBinding(
@@ -808,6 +800,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
         private val variables: MutableMap<String, VariableBinding> = mutableMapOf(),
         private val expressionTypeTable: IdentityHashMap<ExpressionASTNode, TypeSign> = IdentityHashMap(),
         val resolvedSymbols: IdentityHashMap<ASTNode, SymbolId> = IdentityHashMap(),
+        val resolvedCalls: IdentityHashMap<ExpressionASTNode, ResolvedCallTarget> = IdentityHashMap(),
         private val registeredFunctions: MutableList<FunctionBinding> = mutableListOf(),
         private val initializingVariables: MutableSet<String> = mutableSetOf(),
 
@@ -828,6 +821,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             variables = mutableMapOf(),
             expressionTypeTable = expressionTypeTable, // общий на весь файл
             resolvedSymbols = resolvedSymbols,         // общий на весь файл!
+            resolvedCalls = resolvedCalls,
             registeredFunctions = mutableListOf(),
             initializingVariables = mutableSetOf(),
             expectedReturnType = expectedReturnType,
@@ -1113,12 +1107,22 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
     )
 
     private fun analyzeBlockFlow(block: BlockAstNode): BlockFlow {
-        val effectiveStatements = block.statements.filterNot { it is ReturnFunctionStatementAstNode && !it.explicit }
+        // The loop step is unreachable after a returning body by construction,
+        // not an unreachable source statement. Other assignments remain checked.
+        val effectiveStatements = block.statements.filterNot {
+            it is ReturnFunctionStatementAstNode && !it.explicit ||
+                it is AssignmentStatementAstNode && it.origin == AssignmentOrigin.FOR_INCREMENT
+        }
         val errors = mutableListOf<SemanticError>()
         val warnings = mutableListOf<SemanticError.SemanticWarning>()
 
         effectiveStatements.forEach { statement ->
             when (statement) {
+                is BlockAstNode -> {
+                    val bodyFlow = analyzeBlockFlow(statement)
+                    errors.addAll(bodyFlow.errors)
+                    warnings.addAll(bodyFlow.warnings)
+                }
                 is IfStatementAstNode -> {
                     val thenFlow = analyzeBlockFlow(statement.thenBlock)
                     errors.addAll(thenFlow.errors)
@@ -1177,6 +1181,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
 
     private fun statementGuaranteesReturn(statement: ASTNode): Boolean =
         when (statement) {
+            is BlockAstNode -> blockGuaranteesReturn(statement)
             is ReturnFunctionStatementAstNode -> statement.explicit
             is IfStatementAstNode -> {
                 val elseBlock = statement.elseBlock
@@ -1189,6 +1194,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
 
     private fun statementContainsExplicitReturn(statement: ASTNode): Boolean =
         when (statement) {
+            is BlockAstNode -> blockContainsExplicitReturn(statement)
             is ReturnFunctionStatementAstNode -> statement.explicit
             is IfStatementAstNode -> blockContainsExplicitReturn(statement.thenBlock) ||
                     statement.elseBlock?.let { blockContainsExplicitReturn(it) } == true
@@ -1225,6 +1231,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
 
         if (signature != null) {
             newScope.put(node, signature.resultType)
+            newScope.resolvedCalls[node] = ResolvedCallTarget(signature, CallTargetKind.FUNCTION)
             return emptyList<SemanticError.SemanticWarning>().right()
         }
 
@@ -1234,6 +1241,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             val constructor = matchingConstructors.singleOrNull()
                 ?: return buildError(node, SemanticErrorType.CONSTRUCTOR_IS_FOUND_BUT_WRONG_ARGUMENTS).left()
             newScope.put(node, constructor.resultType)
+            newScope.resolvedCalls[node] = constructor.resolvedTarget()
             return emptyList<SemanticError.SemanticWarning>().right()
         }
 
@@ -1259,6 +1267,14 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             ).left()
         }
     }
+
+    private fun ConstructorMeta.resolvedTarget(): ResolvedCallTarget = ResolvedCallTarget(
+        FunctionSignature(name, arguments, resultType),
+        when (kind) {
+            ConstructorKind.PRODUCT -> CallTargetKind.PRODUCT_CONSTRUCTOR
+            ConstructorKind.SUM_VARIANT -> CallTargetKind.SUM_CONSTRUCTOR
+        },
+    )
 
     private fun buildError(node: ASTNode, code: SemanticErrorType): List<SemanticError> {
         return singletonList(
@@ -1286,13 +1302,13 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     SemanticError.TypeSemanticError(
                         node,
                         SemanticErrorType.VARIABLE_REDECLARATION,
-                        SemanticDiagnosticDetail.VariableRedeclaration(name)
+                        SemanticDiagnosticDetail.VariableRedeclaration(name, (existing.first.declaration as? FunctionArgument)?.namePosition)
                     )
                 ).left()
             }
             warnings.add(SemanticError.SemanticWarning(node, SemanticErrorType.VARIABLE_OVERSHADOW))
         }
-        scope.putVariable(name, VariableBinding(id, type, isMutable))
+        scope.putVariable(name, VariableBinding(id, type, isMutable, node))
         scope.bindSymbol(node, id) // Запоминаем ID самого объявления для 3АК!
         return Unit.right()
     }

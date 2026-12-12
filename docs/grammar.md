@@ -55,6 +55,9 @@ booleanLiteral ::= "true" | "false" ;
 Unsuffixed integer literals become `IntLiteralExpressionASTNode` and have
 semantic type `Int`. The lexer stores their scanned numeric value as Kotlin
 `Long` before the parser builds the `Int` literal AST node.
+The parser rejects magnitudes outside `0..2147483647`, except for the magnitude
+`2147483648` immediately under unary minus, which becomes the literal
+`-2147483648`. Array sizes must be in `0..2147483647`; conversion never wraps.
 
 Integer literals with an uppercase `L` suffix, for example `42L`, become
 `LongLiteralExpressionASTNode` and have semantic type `Long`. Values outside
@@ -380,8 +383,10 @@ Array sizes in declarations must be integer literals. `val xs: Int[n]` and
 trailing commas, and consecutive commas.
 
 Global static arrays are emitted as C global storage. The current TAC/C lowering
-supports absent global array initializers and initializer lists made of literal
-elements; richer compile-time expressions are tracked in `docs/TODO.md`.
+supports absent initializers and lists of primitive literals with unary `-` or
+`!`. Global scalar `val` declarations support the same constant forms and emit
+explicit global storage. Other initializer forms produce a lowering diagnostic;
+richer compile-time expressions are tracked in `docs/TODO.md`.
 
 ## 8. Blocks and Statements
 
@@ -515,9 +520,9 @@ The parser stores `for` as a desugared block:
 ```bred
 {
     var i: Int = <initial>
-    val _right_borderi: Int = <final>
-    while (i < _right_borderi) {
-        <original body>
+    val $_right_borderi: Int = <final>
+    while (i < $_right_borderi) {
+        { <original body> }
         i = i + 1
     }
 }
@@ -526,8 +531,15 @@ The parser stores `for` as a desugared block:
 The right boundary is exclusive. For example, `for (i in 0 to size)` visits
 indexes `0` through `size - 1`.
 
-The right-border variable name is `_right_border` plus the counter name. The
-counter and right-border declarations are both typed as `Int`.
+The internal right-border name is `$_right_border` plus the counter name; `$`
+cannot occur in a source identifier. The original body remains a nested
+`BlockAstNode`, so a declaration shadowing `i` cannot capture the increment.
+The braces and `$` above describe internal AST structure, not extra source
+syntax. TAC names come from resolved symbol IDs via `toTacName()`; conversion
+to portable C storage names happens at the backend boundary. The increment is
+marked `AssignmentOrigin.FOR_INCREMENT`, so flow checks can recognize returning
+blocks while excluding only this synthetic step from unreachable-source errors.
+Both the counter and boundary declarations have type `Int`.
 
 ## 9. Expressions
 

@@ -2,6 +2,7 @@ package org.nnezh.bred.ast.parsers
 
 import arrow.core.raise.Raise
 import org.nnezh.bred.ast.AssignmentStatementAstNode
+import org.nnezh.bred.ast.AssignmentOrigin
 import org.nnezh.bred.ast.ASTError
 import org.nnezh.bred.ast.AstErrorFactory.buildError
 import org.nnezh.bred.ast.BinaryExpressionASTNode
@@ -53,15 +54,19 @@ class ForParser(
                     VariableExpressionNode(limitToken),
                 ),
                 bodyBlock = BlockAstNode(
-                    innerBlockStatements +
-                            AssignmentStatementAstNode(
+                    listOf(
+                        // Body declarations must not capture the synthetic increment.
+                        BlockAstNode(innerBlockStatements),
+                        AssignmentStatementAstNode(
+                            counter,
+                            BinaryExpressionASTNode(
                                 counter,
-                                BinaryExpressionASTNode(
-                                    counter,
-                                    LocatedBinaryOperator(BinaryOperator.Plus, syntheticOpPosition),
-                                    IntLiteralExpressionNode(1)
-                                )
-                            )
+                                LocatedBinaryOperator(BinaryOperator.Plus, syntheticOpPosition),
+                                IntLiteralExpressionNode(1),
+                            ),
+                            origin = AssignmentOrigin.FOR_INCREMENT,
+                        ),
+                    ),
                 ),
             )
         )

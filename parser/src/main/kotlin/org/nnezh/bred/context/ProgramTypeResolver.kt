@@ -116,6 +116,7 @@ class ProgramTypeResolver(
         genericScope: Map<String, TypeSign>,
     ): StatementAstNode =
         when (node) {
+            is BlockAstNode -> resolveBlock(node, genericScope)
             is ScalarVariableInitializationASTNode -> node.copy(
                 type = resolveType(node.type, genericScope),
                 expression = resolveExpression(node.expression, genericScope),

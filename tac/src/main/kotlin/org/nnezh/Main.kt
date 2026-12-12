@@ -46,6 +46,7 @@ fun main(args: Array<String>) {
         val tac = LLTACGenerator(
             typeTable = analysis.expressionTypes,
             resolvedSymbols = analysis.resolvedSymbols,
+            resolvedCalls = analysis.resolvedCalls,
             globalContext = instantiatedContext).build(resolvedInstantiatedAst)
         stringBuilder.append(PrettyPrinter().format(tac).joinToString("\n"))
         stringBuilder.toString()

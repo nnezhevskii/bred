@@ -2,6 +2,7 @@ package org.nnezh
 
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import kotlin.io.path.extension
@@ -14,6 +15,13 @@ data class CCompilerInvocationResult(
     val exitCode: Int,
     val messages: List<String>,
 )
+
+data class CBuildResult(
+    val executable: Path?,
+    val messages: List<String>,
+) {
+    val isSuccess: Boolean get() = executable != null
+}
 
 fun interface CCompilerInvoker {
     fun invoke(
@@ -32,7 +40,7 @@ class MsvcCCompilerInvoker : CCompilerInvoker {
         val command = listOf(
             "cmd.exe",
             "/c",
-            "\"\"$vcvarsPath\" && cl.exe /nologo /Od /Fe:\"${exeFile.toAbsolutePath()}\" \"${cFile.toAbsolutePath()}\"\"",
+            "\"\"$vcvarsPath\" && cl.exe /nologo /Od /utf-8 /Fo:\"${exeFile.resolveSibling("program.obj").toAbsolutePath()}\" /Fe:\"${exeFile.toAbsolutePath()}\" \"${cFile.toAbsolutePath()}\"\"",
         )
 
         val process = ProcessBuilder(command)
@@ -64,62 +72,98 @@ class CExecutableBuilder(
         outputExe: Path,
         keepIntermediateC: Boolean = false,
         intermediateCFile: Path? = null,
-    ): List<String> {
+    ): List<String> = buildResult(cLines, outputExe, keepIntermediateC, intermediateCFile).messages
+
+    fun buildResult(
+        cLines: List<String>,
+        outputExe: Path,
+        keepIntermediateC: Boolean = false,
+        intermediateCFile: Path? = null,
+    ): CBuildResult {
         val messages = mutableListOf<String>()
-        val exeFile = normalizeExePath(outputExe).toAbsolutePath()
-        val cFile = (intermediateCFile ?: exeFile.resolveSibling("${exeFile.nameWithoutExtension}.c")).toAbsolutePath()
+        val exeFile = normalizeExePath(outputExe).toAbsolutePath().normalize()
+        var ownedCFile: Path? = null
+        var buildDirectory: Path? = null
 
-        try {
+        fun compile(): Path? {
             val vcvarsFile = Path.of(vcvarsPath)
-            if (!Files.exists(vcvarsFile)) {
-                return listOf("MSVC vcvars64.bat not found: $vcvarsPath")
+            if (!Files.isRegularFile(vcvarsFile)) {
+                messages.add("MSVC vcvars64.bat not found: $vcvarsPath")
+                return null
             }
-            if (!Files.exists(runtimePath)) {
-                return listOf("Runtime C file does not exist: ${runtimePath.toAbsolutePath()}")
+            if (!Files.isRegularFile(runtimePath)) {
+                messages.add("Runtime C file does not exist: ${runtimePath.toAbsolutePath()}")
+                return null
             }
-
-            cFile.parent?.let { Files.createDirectories(it) }
-            exeFile.parent?.let { Files.createDirectories(it) }
 
             val runtimeLines = Files.readAllLines(runtimePath)
+            val requestedCFile = (intermediateCFile ?: exeFile.resolveSibling("${exeFile.nameWithoutExtension}.c"))
+                .toAbsolutePath().normalize()
+            require(requestedCFile != exeFile) { "Intermediate C file and executable must have different paths" }
+            Files.createDirectories(requestedCFile.parent)
+            Files.createDirectories(exeFile.parent)
+            val cFile = try {
+                Files.createFile(requestedCFile)
+            } catch (error: FileAlreadyExistsException) {
+                // Explicit paths are exclusive; implicit names may use a unique sibling.
+                if (intermediateCFile != null) throw error
+                Files.createTempFile(exeFile.parent, "${exeFile.nameWithoutExtension}-", ".c")
+            }
+            ownedCFile = cFile
             Files.write(cFile, runtimeLines + cLines)
             messages.add("Generated intermediate C file: $cFile")
 
-            val invocation = compilerInvoker.invoke(vcvarsPath, cFile, exeFile)
+            val staging = Files.createTempDirectory(exeFile.parent, ".bred-build-")
+            buildDirectory = staging
+            val stagedExe = staging.resolve(exeFile.fileName)
+            val invocation = compilerInvoker.invoke(vcvarsPath, cFile, stagedExe)
             messages.addAll(invocation.messages)
 
             if (invocation.exitCode != 0) {
                 messages.add("MSVC cl.exe failed with exit code ${invocation.exitCode}")
-                return messages
+                return null
             }
 
-            val producedExe = cFile.parent.resolve(exeFile.fileName)
-            if (producedExe != exeFile && Files.exists(producedExe)) {
-                Files.move(producedExe, exeFile, StandardCopyOption.REPLACE_EXISTING)
-            }
-            if (!Files.exists(exeFile)) {
+            if (!Files.isRegularFile(stagedExe)) {
                 messages.add("MSVC cl.exe finished successfully but executable was not found: $exeFile")
-                return messages
+                return null
             }
 
+            Files.move(stagedExe, exeFile, StandardCopyOption.REPLACE_EXISTING)
             messages.add("Generated executable: $exeFile")
-            return messages
+            return exeFile
+        }
+
+        val executable = try {
+            compile()
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            return messages + "C compiler invocation was interrupted: ${error.message ?: error::class.qualifiedName}"
+            messages.add("C compiler invocation was interrupted: ${error.message ?: error::class.qualifiedName}")
+            null
         } catch (error: IOException) {
-            return messages + "I/O error while building executable: ${error.message ?: error::class.qualifiedName}"
-        } catch (error: Throwable) {
-            return messages + "Unexpected error while building executable: ${error.message ?: error::class.qualifiedName}"
+            messages.add("I/O error while building executable: ${error.message ?: error::class.qualifiedName}")
+            null
+        } catch (error: Exception) {
+            messages.add("Unexpected error while building executable: ${error.message ?: error::class.qualifiedName}")
+            null
         } finally {
-            if (!keepIntermediateC) {
+            val cleanup = buildList {
+                if (!keepIntermediateC) ownedCFile?.let { add(it) }
+                buildDirectory?.let {
+                    add(it.resolve(exeFile.fileName))
+                    add(it.resolve("program.obj"))
+                    add(it)
+                }
+            }
+            cleanup.forEach { path ->
                 try {
-                    Files.deleteIfExists(cFile)
+                    Files.deleteIfExists(path)
                 } catch (error: IOException) {
-                    messages.add("Failed to delete intermediate C file $cFile: ${error.message}")
+                    messages.add("Failed to delete build artifact $path: ${error.message}")
                 }
             }
         }
+        return CBuildResult(executable, messages.toList())
     }
 
     private fun normalizeExePath(outputExe: Path): Path =

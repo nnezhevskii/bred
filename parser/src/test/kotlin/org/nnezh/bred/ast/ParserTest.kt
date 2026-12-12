@@ -16,6 +16,7 @@ import org.nnezh.bred.context.ProgramContextCollector
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.bred.context.ProgramTypeResolver
 import org.nnezh.lexer.Lexer
+import org.nnezh.lexer.Position
 
 class ParserTest {
     private fun parseEither(source: String): Either<ASTError, ASTNode> {
@@ -102,7 +103,7 @@ class ParserTest {
         val function = root.functions.single()
         assertEquals("prettyPrint", function.name)
         assertEquals(listOf(GenericParam("A", listOf("Printable"))), function.genericParams)
-        assertEquals(FunctionArgument("a", TypeRef("A")), function.arguments.single())
+        assertEquals(FunctionArgument("a", TypeRef("A"), namePosition = Position(1, 31)), function.arguments.single())
     }
 
     @Test
@@ -111,7 +112,7 @@ class ParserTest {
 
         val function = root.functions.single()
         assertEquals(listOf(GenericParam("T", listOf("Ordered", "Printable"))), function.genericParams)
-        assertEquals(FunctionArgument("x", TypeRef("T")), function.arguments.single())
+        assertEquals(FunctionArgument("x", TypeRef("T"), namePosition = Position(1, 31)), function.arguments.single())
     }
 
     @Test
@@ -572,7 +573,7 @@ class ParserTest {
             function.genericParams,
         )
         assertEquals(TypeRef("Pair", listOf(TypeRef("A"), TypeRef("B"))), function.result)
-        assertEquals(listOf(FunctionArgument("a", TypeRef("A")), FunctionArgument("b", TypeRef("B"))), function.arguments)
+        assertEquals(listOf(FunctionArgument("a", TypeRef("A"), namePosition = Position(1, 27)), FunctionArgument("b", TypeRef("B"), namePosition = Position(1, 33))), function.arguments)
     }
 
     @Test
@@ -899,12 +900,12 @@ class ParserTest {
         assertNotSame(root, clone)
         assertNotSame(originalFunction, clonedFunction)
         assertEquals(TypeRef("Box", listOf(TypeRef("Int"))), clonedFunction.result)
-        assertEquals(listOf(FunctionArgument("a", context.intType)), clonedFunction.arguments)
+        assertEquals(listOf(FunctionArgument("a", context.intType, namePosition = Position(1, 27))), clonedFunction.arguments)
         assertEquals(context.intType, clonedLocal.type)
         assertTrue(clonedFunction.genericParams.isEmpty())
 
         assertEquals(TypeRef("Box", listOf(TypeRef("A"))), originalFunction.result)
-        assertEquals(listOf(FunctionArgument("a", TypeRef("A"))), originalFunction.arguments)
+        assertEquals(listOf(FunctionArgument("a", TypeRef("A"), namePosition = Position(1, 27))), originalFunction.arguments)
         assertEquals(listOf(GenericParam("A", listOf("Printable"))), originalFunction.genericParams)
     }
 

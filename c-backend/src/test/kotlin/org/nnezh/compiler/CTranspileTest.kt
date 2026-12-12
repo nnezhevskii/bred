@@ -9,6 +9,7 @@ import org.nnezh.org.nnezh.ICGenerator.LLTACInstruction
 import org.nnezh.org.nnezh.ICGenerator.LLTACOperation
 import org.nnezh.org.nnezh.ICGenerator.Operand
 import org.nnezh.bred.common.TypeNames
+import org.nnezh.bred.common.CallTargetKind
 import org.nnezh.bred.common.TypeRegistry
 import org.nnezh.bred.common.TypeSign
 
@@ -26,6 +27,89 @@ class CTranspileTest {
         get() = registry.arrayOf(long)
 
     @Test
+    fun `C storage names avoid escaping collisions and keywords`() {
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.function("f", int),
+            LLTACElement.getParam("\$x", int),
+            LLTACElement.assign("_x", int, 1),
+            LLTACElement.assign("int", int, 2),
+            LLTACElement.ret("\$x", int),
+        ))
+        assertTrue("int bred_fn_0(int bred_value_0);" in lines, lines.toString())
+        assertTrue("_x = 1;" in lines, lines.toString())
+        assertTrue("bred_value_1 = 2;" in lines, lines.toString())
+        assertTrue("return bred_value_0;" in lines, lines.toString())
+    }
+
+    @Test
+    fun `C storage conversion leaves field metadata and call targets intact`() {
+        val source = listOf(
+            LLTACElement.field("field", int),
+            LLTACElement.loadField("\$owner.inner", int, "field", int, "\$result"),
+            LLTACElement.storeField("\$owner.inner", int, "field", int, "\$result"),
+            LLTACElement.call("external", "\$result", int, 0),
+        )
+        val lowered = CVariableNames.lower(source).filterIsInstance<LLTACInstruction>()
+        assertEquals(source[0], lowered[0])
+        assertEquals(Operand.Variable("_owner.inner", int), lowered[1].arg1)
+        assertEquals(Operand.Variable("field", int), lowered[1].arg2)
+        assertEquals(Operand.Variable("_owner.inner", int), lowered[2].destination)
+        assertEquals(Operand.Variable("field", int), lowered[2].arg1)
+        assertEquals(Operand.Variable("_result", int), lowered[2].arg2)
+        assertEquals(Operand.FunctionCall("external", int), lowered[3].arg1)
+        assertEquals(Operand.Variable("_result", int), lowered[3].destination)
+    }
+
+    @Test
+    fun `empty TAC has no unmatched function brace`() {
+        assertEquals(emptyList<String>(), CTranspile().compile(emptyList()))
+    }
+
+    @Test
+    fun `unterminated struct metadata is rejected`() {
+        val error = assertThrows(CTranspileException::class.java) {
+            CTranspile().compile(listOf(LLTACElement.structDef(int), LLTACElement.field("field", int)))
+        }
+        assertTrue(error.message!!.contains("STRUCT_DEF_END"))
+    }
+
+    @Test
+    fun `CALL cannot borrow arguments from an ordinary assignment`() {
+        val error = assertThrows(CTranspileException::class.java) {
+            CTranspile().compile(listOf(
+                LLTACElement.function("f", unit),
+                LLTACElement.assign("value", int, 1),
+                LLTACElement.call("g", null, unit, 1),
+                LLTACElement.ret(),
+            ))
+        }
+        assertTrue(error.message!!.contains("PARAM"), error.message)
+        assertTrue(error.message!!.contains("#2"), error.message)
+    }
+
+    @Test
+    fun `String variable assignment copies the value`() {
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.function("copy", string),
+            LLTACElement.getParam("source", string),
+            LLTACElement.assignVariable("destination", string, "source"),
+            LLTACElement.ret("destination", string),
+        ))
+        assertTrue("destination = source;" in lines, lines.toString())
+        assertTrue(lines.none { it.contains("create_string") })
+    }
+
+    @Test
+    fun `embedded NUL is escaped without consuming following digits`() {
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.function("f", unit),
+            LLTACElement.assign("text", string, "a\u00007"),
+            LLTACElement.ret(),
+        ))
+        assertTrue("""text = create_string("a\0007", sizeof("a\0007") - 1);""" in lines, lines.toString())
+    }
+
+    @Test
     fun `transpiles minimal main function`() {
         val tac = listOf(
             LLTACElement.function("main", unit),
@@ -37,7 +121,7 @@ class CTranspileTest {
                 "int main(int size, char** arg);",
                 "int main(int size, char** arg) {",
                 "init_runtime();",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -59,20 +143,20 @@ class CTranspileTest {
 
         assertEquals(
             listOf(
-                "void foo();",
-                "void bar();",
+                "void bred_fn_0();",
+                "void bred_fn_1();",
                 "int main(int size, char** arg);",
-                "void foo() {",
-                "bar();",
+                "void bred_fn_0() {",
+                "bred_fn_1();",
                 "return;",
                 "}",
-                "void bar() {",
+                "void bred_fn_1() {",
                 "return;",
                 "}",
                 "int main(int size, char** arg) {",
                 "init_runtime();",
-                "foo();",
-                "return;",
+                "bred_fn_0();",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -89,8 +173,8 @@ class CTranspileTest {
         )
         val cLines = CTranspile().compile(tac)
 
-        assertEquals("int sum(int a,int b);", cLines[0])
-        assertEquals("int sum(int a,int b) {", cLines[1])
+        assertEquals("int bred_fn_0(int a,int b);", cLines[0])
+        assertEquals("int bred_fn_0(int a,int b) {", cLines[1])
     }
 
     @Test
@@ -102,8 +186,8 @@ class CTranspileTest {
         )
         val cLines = CTranspile().compile(tac)
 
-        assertEquals("long long next(long long value);", cLines[0])
-        assertEquals("long long next(long long value) {", cLines[1])
+        assertEquals("long long bred_fn_0(long long value);", cLines[0])
+        assertEquals("long long bred_fn_0(long long value) {", cLines[1])
     }
 
     @Test
@@ -117,8 +201,8 @@ class CTranspileTest {
 
         assertEquals(
             listOf(
-                "void sort(int* arr,int size);",
-                "void sort(int* arr,int size) {",
+                "void bred_fn_0(int* arr,int size);",
+                "void bred_fn_0(int* arr,int size) {",
                 "return;",
                 "}",
             ),
@@ -149,7 +233,7 @@ class CTranspileTest {
                 "value = 42;",
                 "arr[i]=value;",
                 "read=arr[i];",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -180,7 +264,7 @@ class CTranspileTest {
                 "int i, read;",
                 "i = 1;",
                 "read=values[i];",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -254,7 +338,7 @@ class CTranspileTest {
                 "diff=sum-value;",
                 "quotient=diff/value;",
                 "remainder=diff%value;",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -276,7 +360,7 @@ class CTranspileTest {
                 "init_runtime();",
                 "long long now;",
                 "now = currentTimeMillis();",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -302,7 +386,7 @@ class CTranspileTest {
                 "int main(int size, char** arg);",
                 "int main(int size, char** arg) {",
                 "init_runtime();",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -333,10 +417,10 @@ class CTranspileTest {
                 "int main(int size, char** arg) {",
                 "init_runtime();",
                 "String prefix, value, line;",
-                "prefix = create_string(\"checksum = \", strlen(\"checksum = \"));",
-                "value = create_string(\"215\", strlen(\"215\"));",
+                "prefix = create_string(\"checksum = \", sizeof(\"checksum = \") - 1);",
+                "value = create_string(\"215\", sizeof(\"215\") - 1);",
                 "line=concat(prefix,value);",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -357,8 +441,8 @@ class CTranspileTest {
                 "int main(int size, char** arg) {",
                 "init_runtime();",
                 "String msg;",
-                """msg = create_string("line1\n\"quoted\"\\", strlen("line1\n\"quoted\"\\"));""",
-                "return;",
+                """msg = create_string("line1\n\"quoted\"\\", sizeof("line1\n\"quoted\"\\") - 1);""",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -388,7 +472,7 @@ class CTranspileTest {
                 "bool flag, negated;",
                 "flag = true;",
                 "negated=!flag;",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -409,8 +493,8 @@ class CTranspileTest {
             LLTACElement.function("main", unit),
             LLTACElement.assign("value", int, 7),
             LLTACElement.param("value", int),
-            LLTACElement.call("Just", "present", maybeInt, 1),
-            LLTACElement.call("Nothing", "absent", maybeInt, 0),
+            LLTACElement.call("Just", "present", maybeInt, 1, CallTargetKind.SUM_CONSTRUCTOR),
+            LLTACElement.call("Nothing", "absent", maybeInt, 0, CallTargetKind.SUM_CONSTRUCTOR),
             LLTACElement.ret(),
         )
 
@@ -425,7 +509,7 @@ class CTranspileTest {
                 "value = 7;",
                 "present = (MaybeInt){.tag = 1, .Just_value0 = value};",
                 "absent = (MaybeInt){.tag = 0};",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -449,7 +533,7 @@ class CTranspileTest {
             LLTACElement.assign("message", string, "ok"),
             LLTACElement.param("code", int),
             LLTACElement.param("message", string),
-            LLTACElement.call("Success", "response", response, 2),
+            LLTACElement.call("Success", "response", response, 2, CallTargetKind.SUM_CONSTRUCTOR),
             LLTACElement.ret(),
         )
 
@@ -463,9 +547,9 @@ class CTranspileTest {
                 "String message;",
                 "Response response;",
                 "code = 200;",
-                "message = create_string(\"ok\", strlen(\"ok\"));",
+                "message = create_string(\"ok\", sizeof(\"ok\") - 1);",
                 "response = (Response){.tag = 0, .Success_value = code, .Success_message = message};",
-                "return;",
+                "return 0;",
                 "}",
             ),
             CTranspile().compile(tac),
@@ -484,7 +568,7 @@ class CTranspileTest {
             "int main(int size, char** arg);",
             "int main(int size, char** arg) {",
             "init_runtime();",
-            "return;",
+            "return 0;",
             "}",
         )
         assertEquals(expected, transpiler.compile(tac))

@@ -291,7 +291,7 @@ class LLTAGCompileExpectationsTest {
     )
 
     assertTrue(
-      tac.any { it.matches(Regex("""global\s+local_values_\d+:Array\[2\]\s+\[4:Long, 5:Long\]""")) },
+      tac.any { it.matches(Regex("""global\s+global_values_\d+:Array<Long>\[2\]\s+\[4:Long, 5:Long\]""")) },
       "expected Long global array initializer, got:\n${tac.joinToString("\n")}",
     )
     assertTrue(
@@ -382,7 +382,7 @@ class LLTAGCompileExpectationsTest {
       tac.any { it.startsWith("CALL") && it.contains("local_address_19:Address") && it.contains("Address:Address") },
       "expected Address constructor call, got:\n${tac.joinToString("\n")}",
     )
-    val personCall = tac.single { it.startsWith("CALL") && it.contains(" Person:Person ") }
+    val personCall = tac.single { it.startsWith("CALL") && it.contains(" Person:Person[PRODUCT_CONSTRUCTOR] ") }
     val person = personCall.split(Regex("""\s+"""))[1].substringBefore(':')
     assertTrue(
       tac.any { it.startsWith("LOAD_FIELD") && it.contains(" $person:Person ") && it.contains("age:Int") },
@@ -558,7 +558,7 @@ class LLTAGCompileExpectationsTest {
     ).map { it.split(Regex("""\s+""")) }
 
     val parameter = tac.single { it.first() == "GET_PARAM" }[1]
-    val inner = tac.single { it.first() == "CALL" && it[2] == "Label:Label" }[1]
+    val inner = tac.single { it.first() == "CALL" && it[2] == "Label:Label[PRODUCT_CONSTRUCTOR]" }[1]
     val loads = tac.filter { it.first() == "LOAD_FIELD" }
     val payload = loads.single { it.last() == "Full_counter:Counter" }[1]
     assertEquals(inner, loads.single { it.last() == "text:String" }[2])
@@ -841,8 +841,8 @@ class LLTAGCompileExpectationsTest {
   }
 
   @Test
-  fun `user function calls use mangled target name`() {
-    val tac = formattedTac(
+  fun `user function calls target the corresponding declaration`() {
+    val tac = TACCompilerImpl().compile(
       """
       fun id(value: Int): Int {
           return value
@@ -852,6 +852,12 @@ class LLTAGCompileExpectationsTest {
       }
       """.trimIndent(),
     )
+    val target = tac.filterIsInstance<LLTACInstruction>()
+      .single { it.opcode == LLTACOperation.LLTAC_CALL }.arg1 as Operand.FunctionCall
+    val definition = tac.filterIsInstance<org.nnezh.org.nnezh.ICGenerator.LLTACFunc>()
+      .single { it.name != "main" }
+    assertEquals(definition.name, target.name)
+    assertEquals(definition.type, target.type)
   }
 
   // endregion

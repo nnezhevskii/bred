@@ -66,6 +66,9 @@ class TypeParser(
 
                 continue
             }
+            if (context.top() !is Token.Punctuation.RParen) {
+                raise(AstErrorFactory.buildError("',' or ')'", context.top()))
+            }
         }
 
         return DeclareProductTypeASTNode(

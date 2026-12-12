@@ -19,6 +19,8 @@ import org.nnezh.bred.ast.UnaryOperator
 import org.nnezh.bred.ast.VariableExpressionASTNode
 import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.common.SymbolId
+import org.nnezh.bred.common.toTacName
+import org.nnezh.bred.common.ResolvedCallTarget
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.org.nnezh.ICGenerator.LLTACElement.Companion.binOp
@@ -34,7 +36,7 @@ class LLTACExpressionSubgenerator(
     private val nameEmitter: TACNameEmitter,
     private val typeTable: Map<ExpressionASTNode, TypeSign>,
     private val globalContext: ProgramGlobalContext,
-    private val mangledFunctionsCallback: () -> Map<String, String>,
+    private val resolvedCalls: Map<ExpressionASTNode, ResolvedCallTarget>,
     private val resolvedSymbols: Map<ASTNode, SymbolId>,
     private val variableTypeLookup: (String) -> TypeSign?,
 ) {
@@ -163,6 +165,8 @@ class LLTACExpressionSubgenerator(
             }
 
             is FunctionCallExpressionASTNode -> {
+                val target = resolvedCalls[expression]
+                    ?: lltacError("missing resolved target for call '${expression.name}'", expression)
                 val arguments = expression.arguments.map { argument ->
                     buildInstructionsForExpression(
                         variable = nameEmitter.nextVar(),
@@ -176,13 +180,14 @@ class LLTACExpressionSubgenerator(
                     instructions.add(LLTACElement.param(argument.finalVariable!!, argument.finalType))
                 }
 
-                val resultVariable = variable
+                val resultVariable = if (type == globalContext.unitType) null else variable
                 instructions.add(
                     LLTACElement.call(
-                        funName = mangledFunctionsCallback()[expression.name] ?: expression.name,
+                        funName = target.signature.name,
                         resVariable = resultVariable,
-                        resType = type,
+                        resType = target.signature.resultType,
                         amountOfArgs = arguments.count(),
+                        kind = target.kind,
                     )
                 )
 
@@ -211,26 +216,26 @@ class LLTACExpressionSubgenerator(
             }
 
             is VariableExpressionASTNode -> {
-                val nullaryConstructor = globalContext.constructorsByName(expression.token.lexeme)
-                    .singleOrNull { it.arguments.isEmpty() }
+                val nullaryConstructor = resolvedCalls[expression]
                 if (nullaryConstructor != null) {
                     val destination = variable ?: lltacError("constructor TAC destination is required", expression)
                     LLTACExpressionSubgeneratorResult(
                         instructions = listOf(
                             LLTACElement.call(
-                                funName = expression.token.lexeme,
+                                funName = nullaryConstructor.signature.name,
                                 resVariable = destination,
-                                resType = nullaryConstructor.resultType,
+                                resType = nullaryConstructor.signature.resultType,
                                 amountOfArgs = 0,
+                                kind = nullaryConstructor.kind,
                             )
                         ),
                         finalVariable = destination,
-                        finalType = nullaryConstructor.resultType,
+                        finalType = nullaryConstructor.signature.resultType,
                     )
                 } else {
                     LLTACExpressionSubgeneratorResult(
                         instructions = emptyList(),
-                        finalVariable = resolvedSymbols[expression]!!.toString(),
+                        finalVariable = resolvedSymbols[expression]!!.toTacName(),
                         finalType = expression.tacType(),
                     )
                 }
@@ -254,7 +259,7 @@ class LLTACExpressionSubgenerator(
                 val arrayType = globalContext.arrayOf(elementType)
                 instructions.add(
                     LLTACElement.load(
-                        array = resolvedSymbols[expression]!!.toString(),
+                        array = resolvedSymbols[expression]!!.toTacName(),
                         destination = destination,
                         index = index.finalVariable!!,
                         arrayType = arrayType,
@@ -316,7 +321,7 @@ class LLTACExpressionSubgenerator(
         }
 
         val rootSymbol = resolvedSymbols[this] ?: lltacError("missing symbol for field access root '$root'", this)
-        var ownerPath = rootSymbol.toString()
+        var ownerPath = rootSymbol.toTacName()
         var ownerType = variableTypeLookup(ownerPath)
             ?: lltacError("missing TAC type for field access root '${names.first()}'", this)
 

@@ -45,6 +45,9 @@ class VariableInitializationParser(
     ): ArrayDeclarationASTNode {
         context.consumeToken()
         val size = match<Token.Literal.IntLiteral>(context.consumeToken()) { token -> buildError("array size", token) }
+        if (size.value !in 0..Int.MAX_VALUE.toLong()) {
+            raise(ASTError("Array size out of range: ${size.lexeme} at ${size.position}"))
+        }
         match<Token.Punctuation.RBracket>(context.consumeToken()) { token -> buildError("]", token) }
 
         val value = if (context.top() is Token.Operator.Assign) {

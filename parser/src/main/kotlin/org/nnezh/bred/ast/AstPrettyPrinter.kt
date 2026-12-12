@@ -37,7 +37,7 @@ class AstPrettyPrinter(
                 is StatementAstNode -> statement(node, level)
                 is ExpressionASTNode -> expression(node, level)
                 EmptyNode -> line(level, "<empty>")
-                is FunctionArgument -> TODO()
+                is FunctionArgument -> line(level, argument(node))
             }
         }
 
@@ -132,6 +132,7 @@ class AstPrettyPrinter(
 
         private fun statement(node: StatementAstNode, level: Int) {
             when (node) {
+                is BlockAstNode -> block(node, level)
                 is ScalarVariableInitializationASTNode -> {
                     val kind = if (node.isMutable) "var" else "val"
                     line(level, "$kind ${node.name}: ${type(node.type)}")

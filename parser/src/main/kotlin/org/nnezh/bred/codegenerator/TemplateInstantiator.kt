@@ -49,10 +49,12 @@ import org.nnezh.bred.context.DeclaredFunctionMeta
 import org.nnezh.bred.context.InstanceMeta
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.bred.context.mangleFunctionName
+import org.nnezh.bred.typing.OperatorTypeRules
 
 class TemplateInstantiator(
     private val context: ProgramGlobalContext,
 ) {
+    private val operatorTypes = OperatorTypeRules(context)
     private lateinit var templates: Map<String, FunctionDeclAstNode>
     private lateinit var templateTypes: Map<String, DeclareTypeASTNode>
     private lateinit var templateVariantOwners: Map<String, DeclareSumTypeASTNode>
@@ -183,6 +185,7 @@ class TemplateInstantiator(
         rewriteContext: TemplateRewriteContext,
     ): StatementAstNode =
         when (statement) {
+            is BlockAstNode -> transformBlock(statement, scope, rewriteContext)
             is ScalarVariableInitializationASTNode -> {
                 val expression = transformExpression(statement.expression, scope, rewriteContext)
                 val transformed = statement.copy(
@@ -368,8 +371,14 @@ class TemplateInstantiator(
             is ArrayElementAccessASTNode -> scope.lookup(expression.name)
                 ?.arrayElementType()
                 ?: fail("Cannot infer type for array ${expression.name}")
-            is UnaryExpressionASTNode -> inferType(expression.operand, scope, rewriteContext)
-            is BinaryExpressionASTNode -> inferType(expression.left, scope, rewriteContext)
+            is UnaryExpressionASTNode -> operatorTypes.produceUnaryType(
+                expression.operator.kind, inferType(expression.operand, scope, rewriteContext),
+            ) ?: fail("Cannot infer type for unary operator '${expression.operator.lexeme}'")
+            is BinaryExpressionASTNode -> operatorTypes.produceBinaryType(
+                expression.operator.kind,
+                inferType(expression.left, scope, rewriteContext),
+                inferType(expression.right, scope, rewriteContext),
+            ) ?: fail("Cannot infer type for binary operator '${expression.operator.lexeme}'")
             is ArrayInitializationExpressionASTNode -> expression.args.firstOrNull()
                 ?.let { inferType(it, scope, rewriteContext) }
                 ?: fail("Cannot infer type for empty array initializer")

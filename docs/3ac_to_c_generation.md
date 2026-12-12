@@ -1,5 +1,9 @@
 # 3AC to C Generation
 
+Updated 2026-12-12: global scalars, safe function names, Unit main returns,
+discarded constructors, UTF-8/NUL strings, and malformed metadata/call checks
+are covered by the [repair report](REPAIR_REPORT_2026-12-12.md).
+
 This document describes the active C backend implemented by `CTranspile`.
 It covers the layer that turns `LLTACElement` instructions into C source lines.
 
@@ -19,6 +23,32 @@ belong to earlier stages.
 
 The returned value is a list of C source lines without `runtime.c` prepended.
 The root executable builder prepends runtime support later.
+
+### Current function and global emission
+
+User-defined functions other than main receive allocated `bred_fn_<n>` C names;
+prototypes, definitions, and calls use one map. The allocator avoids identifiers
+already present in TAC, including globals, types, and extern calls. Extern
+symbols keep their ABI names. Older examples below use illustrative function
+names rather than allocated spellings.
+
+Before rendering, `CVariableNames` maps storage roots to portable C identifiers.
+It reserves existing names, avoids keywords and collisions from escaping, and
+uses the same mapping for globals, parameters, locals, paths, and returns.
+Field names and call targets retain their separate roles. TAC names are supplied
+by `SymbolId.toTacName()`; diagnostic `SymbolId.toString()` is not a codegen API.
+
+Bred main accepts no parameters and returns Int or Unit. Other signatures fail
+before C output is returned. Its C entry point calls init_runtime; a Unit return
+emits `return 0;`, while an Int return preserves the value.
+
+`LLTACGlobalScalar` is emitted before prototypes using its typed constant
+initializer and is skipped during function-body traversal. Empty IR does not
+emit a closing brace. An unterminated STRUCT_DEF is a diagnostic.
+
+String comparison operators call `bred_compare_string` and compare the result
+with zero. Ordering is lexicographic on UTF-8 bytes, with shorter prefixes first.
+Equality and comparison include embedded NUL bytes.
 
 ## 2. Output Phases
 
@@ -117,13 +147,14 @@ SUM_VARIANT Owner Variant:Owner tag:Int
 SUM_VARIANT_FIELD Owner Variant:Owner FlattenedField:T
 ```
 
-This metadata is used only when rendering `CALL` instructions whose destination
-type is a known sum owner and whose call name is a known variant.
+This metadata is used for `CALL` targets explicitly marked `SUM_CONSTRUCTOR`.
+The target return type identifies the sum owner and its name identifies the
+variant. The destination is optional and does not participate in selection.
 
 Example:
 
 ```text
-CALL response:Response Success:Response 2:Int
+CALL response:Response Success:Response[SUM_CONSTRUCTOR] 2:Int
 ```
 
 with metadata renders:
@@ -132,9 +163,9 @@ with metadata renders:
 response = (Response){.tag = 0, .Success_value = code, .Success_message = message};
 ```
 
-The backend expects the 3AC generator to supply matching argument counts and
-field order. `renderSumConstructor` zips fields with argument names and does not
-perform semantic arity validation.
+The backend checks sum constructor argument counts against metadata before
+pairing fields with argument names. Field order and argument types are supplied
+by the semantically checked frontend.
 
 ### 4.3 Global Static Arrays
 
@@ -151,7 +182,7 @@ Rules:
 - `initialValues == null` means no initializer;
 - empty initializer list also renders no initializer;
 - string elements render as runtime `String` aggregate values:
-  `{"escaped", originalLength}`;
+  `{"escaped", sizeof("escaped") - 1}`;
 - non-string elements render through `RightValue.asRightValue()`.
 
 Malformed global array type, for example a non-array type, throws
@@ -266,8 +297,7 @@ return;
 return value;
 ```
 
-Note: `main` is rendered as returning `int`, but `RET Unit` still renders
-`return;`. Current tests lock in this behavior.
+In `main`, `RET Unit` renders `return 0;`. Other Unit functions use `return;`.
 
 ### 6.4 `LLTACGlobalStaticArray`
 
@@ -289,13 +319,17 @@ Non-string destination:
 destination = value;
 ```
 
-String destination:
+String literal assigned to a string destination:
 
 ```c
-destination = create_string("escaped", strlen("escaped"));
+destination = create_string("escaped", sizeof("escaped") - 1);
 ```
 
-String escaping handles backslash, quote, newline, carriage return, and tab.
+An existing String variable is copied with `destination = source;`.
+String escaping handles backslash, quote, newline, carriage return, tab, and
+NUL (`\000`, always three digits). MSVC uses `/utf-8`; `sizeof(literal) - 1`
+counts UTF-8 bytes including embedded NUL. Global String aggregates use the
+same byte-length expression. Runtime println writes the stored byte length.
 
 Constants:
 
@@ -329,12 +363,12 @@ These opcodes share `generateSimpleOperation`:
 | `MUL` | `left=arg1*arg2;` |
 | `DIV` | `left=arg1/arg2;` |
 | `MOD` | `left=arg1%arg2;` |
-| `EQ` | `left=arg1==arg2;` |
-| `NEQ` | `left=arg1!=arg2;` |
-| `LT` | `left=arg1<arg2;` |
-| `GT` | `left=arg1>arg2;` |
-| `LE` | `left=arg1<=arg2;` |
-| `GE` | `left=arg1>=arg2;` |
+| `EQ` | `left=arg1==arg2;`; String: `left=bred_compare_string(arg1,arg2)==0;` |
+| `NEQ` | `left=arg1!=arg2;`; String: `left=bred_compare_string(arg1,arg2)!=0;` |
+| `LT` | `left=arg1<arg2;`; String: `left=bred_compare_string(arg1,arg2)<0;` |
+| `GT` | `left=arg1>arg2;`; String: `left=bred_compare_string(arg1,arg2)>0;` |
+| `LE` | `left=arg1<=arg2;`; String: `left=bred_compare_string(arg1,arg2)<=0;` |
+| `GE` | `left=arg1>=arg2;`; String: `left=bred_compare_string(arg1,arg2)>=0;` |
 | `AND` | `left=arg1&&arg2;` |
 | `OR` | `left=arg1||arg2;` |
 
@@ -350,8 +384,9 @@ renders:
 line=concat(a,b);
 ```
 
-No special string equality lowering exists here. String equality should use the
-runtime function surface exposed to earlier stages, not `EQ` on `String`.
+All six String comparisons use `bred_compare_string` and compare its result
+with zero using the corresponding operator. The comparator compares UTF-8 bytes
+lexicographically, including embedded NUL; a matching shorter prefix sorts first.
 
 ### 7.5 `CALL`
 
@@ -380,17 +415,10 @@ functionName(a,b);
 
 #### Product constructor call
 
-If:
-
-- destination exists;
-- destination type is a resolved non-primitive non-array type;
-- call name equals destination type name;
-- call is not recognized as a sum variant;
-
-then:
+The analyzer-selected target carries `kind = PRODUCT_CONSTRUCTOR`:
 
 ```text
-CALL person:Person Person:Person 2:Int
+CALL person:Person Person:Person[PRODUCT_CONSTRUCTOR] 2:Int
 ```
 
 renders:
@@ -403,11 +431,12 @@ Product constructor fields are positional.
 
 #### Sum constructor call
 
-If destination type has sum metadata and call name is a variant:
+The analyzer-selected target carries `kind = SUM_CONSTRUCTOR`. Its return type
+and name must match the collected sum metadata:
 
 ```text
-CALL present:MaybeInt Just:MaybeInt 1:Int
-CALL absent:MaybeInt Nothing:MaybeInt 0:Int
+CALL present:MaybeInt Just:MaybeInt[SUM_CONSTRUCTOR] 1:Int
+CALL absent:MaybeInt Nothing:MaybeInt[SUM_CONSTRUCTOR] 0:Int
 ```
 
 renders:
@@ -545,6 +574,7 @@ They are consumed by earlier collection passes.
 | `LLTACLabel` | Emits `<label>:`. |
 | `LLTACRetInstruction` | Emits `return;` or `return value;`. |
 | `LLTACGlobalStaticArray` | Renders before prototypes, skipped in stream. |
+| `LLTACGlobalScalar` | Renders constant storage before prototypes, skipped in stream. |
 | `GET_PARAM` | Used for prototypes/function params; no body line. |
 | `ALLOC` | Local static array declaration only; no body line. |
 | `PARAM` | No body line; consumed by following `CALL`. |
@@ -554,12 +584,12 @@ They are consumed by earlier collection passes.
 | `MUL` | `*`. |
 | `DIV` | `/`. |
 | `MOD` | `%`. |
-| `EQ` | `==`. |
-| `NEQ` | `!=`. |
-| `LT` | `<`. |
-| `GT` | `>`. |
-| `LE` | `<=`. |
-| `GE` | `>=`. |
+| `EQ` | `==`; String compares `bred_compare_string(a,b) == 0`. |
+| `NEQ` | `!=`; String compares `bred_compare_string(a,b) != 0`. |
+| `LT` | `<`; String compares `bred_compare_string(a,b) < 0`. |
+| `GT` | `>`; String compares `bred_compare_string(a,b) > 0`. |
+| `LE` | `<=`; String compares `bred_compare_string(a,b) <= 0`. |
+| `GE` | `>=`; String compares `bred_compare_string(a,b) >= 0`. |
 | `AND` | `&&`. |
 | `OR` | `||`. |
 | `CALL` | Ordinary call, product compound literal, or sum designated compound literal. |
@@ -604,15 +634,20 @@ phase.
 
 ### 9.2 Constructor Recognition
 
-Constructor recognition is based on TAC shape and metadata:
+`Operand.FunctionCall.kind` carries the analyzer's selection through TAC:
 
-1. Sum constructor: destination type is in collected sum metadata and call name
-   is a variant.
-2. Product constructor: destination exists, type is user-defined, and call name
-   equals destination type name.
-3. Otherwise ordinary function call.
+1. `SUM_CONSTRUCTOR`: use the target return type and name to find sum metadata.
+2. `PRODUCT_CONSTRUCTOR`: render a compound literal of the target return type.
+3. `FUNCTION`: render an ordinary call through the C function-name map.
 
-This means constructor arity and field typing are trusted from earlier stages.
+A function whose name matches a product or sum variant remains a function.
+The backend never infers the kind from names or return types. Direct TAC clients
+must set constructor kinds explicitly; the API default is `FUNCTION`.
+
+The destination is optional and does not determine the target kind. Discarding
+a constructor result still evaluates each argument once. Sum constructor arity
+is checked against metadata; product field typing is trusted from the frontend.
+CALL requires the declared number of immediately preceding PARAM instructions.
 
 ### 9.3 Local Declaration Completeness
 
@@ -659,8 +694,7 @@ The body starts with:
 init_runtime();
 ```
 
-The current backend still renders `RET Unit` as `return;` even in `int main`.
-Tests currently lock this in.
+RET Unit in main emits `return 0;`; other Unit functions emit `return;`. Unsupported Bred main signatures are diagnosed.
 
 ### 9.6 Arrays
 
@@ -715,9 +749,9 @@ Open or intentionally limited areas:
 - no block-scoped locals;
 - no value-producing `when` representation;
 - no runtime validation for function/constructor arity;
-- no special string comparison lowering;
-- scalar top-level globals do not reach this layer because AST -> 3AC does not
-  emit them.
+- no product/sum equality lowering;
+- scalar top-level globals support literal and supported unary initializers;
+  arbitrary computed initializers are rejected during AST -> 3AC lowering.
 
 ## 10. Test Coverage Pointers
 

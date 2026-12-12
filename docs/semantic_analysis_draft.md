@@ -94,6 +94,8 @@ Each scope contains:
 - variable bindings: `name -> (TypeSign, isMutable)`;
 - a shared identity table for expression types:
   `IdentityHashMap<ExpressionASTNode, TypeSign>`;
+- shared identity tables `resolvedSymbols` for bindings and `resolvedCalls`
+  for selected signatures and target kinds (including bare nullary constructors);
 - registered function signatures;
 - the expected return type for the current function;
 - a flag controlling local control-flow checks.
@@ -267,7 +269,10 @@ For a function call:
    are no constructor candidates, emit `FUNCTION_EXISTS_BUT_WRONG_ARGUMENTS`.
 7. If no function or constructor with that name exists, emit
    `FUNCTION_NOT_FOUND`.
-8. Store the resolved result type on the call expression.
+8. Store the resolved result type and `ResolvedCallTarget(signature, kind)` on
+   the call expression. A matching function has kind `FUNCTION`, even if its
+   name also names a constructor. Constructor selection records either
+   `PRODUCT_CONSTRUCTOR` or `SUM_CONSTRUCTOR`; lowering does not repeat lookup.
 
 Forward function references are valid because all user functions are registered
 before bodies are visited.
@@ -310,7 +315,8 @@ The analyzer stores the produced type on the unary expression node.
 
 ### 7.2 Binary Operators
 
-`TypeValidator.produceBinaryType` defines:
+`OperatorTypeRules.produceBinaryType`, shared by template instantiation and the
+analyzer's `TypeValidator` facade, defines:
 
 | Operators | Accepted operands | Result |
 |-----------|-------------------|--------|
@@ -366,6 +372,11 @@ The array name is hidden while its own initializer is analyzed, so
 `val values: Int[1] = [values[0]]` reports `UNKNOWN_VARIABLE`.
 
 ### 8.3 Array Initialization Expressions
+
+Initializer lists are accepted only directly in local or global static array
+declarations. In return values, scalar initializers, call arguments, operators,
+or nested initializer elements they produce a semantic diagnostic, including
+the empty list. They are not general array values.
 
 Each element is analyzed. If the set of element types has more than one member,
 the analyzer emits `TYPE_CHECKER_INCONSISTENT_ARRAY_TYPE`.
@@ -481,19 +492,23 @@ Non-`Unit` functions must have a guaranteed explicit return. A block guarantees
 return if it contains:
 
 - an explicit return statement; or
-- an `if` statement with an `else` branch where both branches guarantee return.
+- an `if` statement with an `else` branch where both branches guarantee return; or
+- a nested block that guarantees return.
 
 `while` and `for` bodies do not satisfy the function-level return requirement.
 
-Block flow checks ignore synthetic returns and detect:
+Block flow checks ignore synthetic returns and assignments explicitly marked
+`AssignmentOrigin.FOR_INCREMENT`, and detect:
 
 - `BLOCK_CONTAINS_CODE_AFTER_RETURN` when ordinary code follows a guaranteed
   return;
 - `BLOCK_CONTAINS_MORE_THAN_ONE_RETURN` when another explicit return appears
   after a guaranteed return.
 
-For-loop desugared content is visited with control-flow checks disabled for
-that synthetic block, but nested statements are still semantically analyzed.
+For-loop bodies retain a separate nested block from the synthetic increment.
+Control-flow checks remain enabled for the original body, including unreachable
+code after return. A return inside that body may bypass the synthetic increment;
+this follows from its origin marker, not from incomplete nested-block analysis.
 
 ## 11. Typeclasses, Instances, and Templates
 

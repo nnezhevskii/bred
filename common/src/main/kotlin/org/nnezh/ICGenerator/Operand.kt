@@ -2,6 +2,7 @@ package org.nnezh.org.nnezh.ICGenerator
 
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.bred.common.CallTargetKind
 
 interface LeftValue {
     fun asLeftValue(): String
@@ -18,13 +19,13 @@ sealed class Operand {
         val name: String,
         override val type: TypeSign,
     ) : Operand(), LeftValue, RightValue {
-        override fun toString() = "${name}:${type.name}"
+        override fun toString() = "${name}:${type.render()}"
         override fun asLeftValue(): String = name
         override fun asRightValue(): String = name
     }
 
     data class TypeConst(override val type: TypeSign): Operand() {
-        override fun toString(): String = type.name
+        override fun toString(): String = type.render()
     }
 
     data class IntConst(
@@ -65,8 +66,10 @@ sealed class Operand {
     data class FunctionCall(
         val name: String,
         override val type: TypeSign,
+        val kind: CallTargetKind = CallTargetKind.FUNCTION,
     ): Operand() {
-        override fun toString() = "${name}:${type.name}"
+        override fun toString() = "${name}:${type.render()}" +
+            if (kind == CallTargetKind.FUNCTION) "" else "[$kind]"
     }
 
     data class Label(

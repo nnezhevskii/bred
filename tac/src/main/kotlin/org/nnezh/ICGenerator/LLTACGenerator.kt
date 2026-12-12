@@ -31,7 +31,11 @@ import org.nnezh.bred.ast.VariableExpressionASTNode
 import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.ast.WhenStatementAstNode
 import org.nnezh.bred.ast.WhileStatementAstNode
+import org.nnezh.bred.ast.UnaryExpressionASTNode
+import org.nnezh.bred.ast.UnaryOperator
 import org.nnezh.bred.common.SymbolId
+import org.nnezh.bred.common.toTacName
+import org.nnezh.bred.common.ResolvedCallTarget
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.bred.context.SumTypeDefinition
@@ -44,16 +48,16 @@ class LLTACGenerator(
     private val nameEmitter: TACNameEmitter = TACNameEmitter(),
     private val typeTable: Map<ExpressionASTNode, TypeSign>,
     private val resolvedSymbols: Map<ASTNode, SymbolId>,
+    private val resolvedCalls: Map<ExpressionASTNode, ResolvedCallTarget>,
     private val globalContext: ProgramGlobalContext,
 ) {
     private val sumTagFieldName = "tag"
-    private val mangledFunctions: MutableMap<String, String> = hashMapOf()
     private val localVariableTypes: MutableMap<String, TypeSign> = mutableMapOf()
     private val expressionLLTACGenerator = LLTACExpressionSubgenerator(
         nameEmitter = nameEmitter,
         typeTable = typeTable,
         globalContext = globalContext,
-        mangledFunctionsCallback = { mangledFunctions },
+        resolvedCalls = resolvedCalls,
         resolvedSymbols = resolvedSymbols,
         variableTypeLookup = { name -> localVariableTypes[name] },
     )
@@ -72,11 +76,10 @@ class LLTACGenerator(
             is FunctionDeclAstNode -> {
                 localVariableTypes.clear()
                 val functionName = mangleFunctionName(node)
-                mangledFunctions[node.name] = functionName
                 instructions.add(LLTACElement.function(functionName, node.result))
                 instructions.addAll(node.arguments.map {
                     val type = it.scopeType()
-                    val parameter = resolvedSymbols[it]!!.toString()
+                    val parameter = resolvedSymbols[it]!!.toTacName()
                     localVariableTypes[parameter] = type
                     LLTACElement.getParam(parameter, type)
                 })
@@ -111,7 +114,7 @@ class LLTACGenerator(
                         instructions.addAll(rightValue.instructions)
                         instructions.add(
                             LLTACElement.store(
-                                array = resolvedSymbols[lValue]?.toString()
+                                array = resolvedSymbols[lValue]?.toTacName()
                                     ?: lltacError("missing symbol for array '${lValue.name}'", lValue),
                                 index = indexName,
                                 source = rightValue.finalVariable!!,
@@ -123,7 +126,7 @@ class LLTACGenerator(
                     }
 
                     is VariableExpressionASTNode -> {
-                        val variableName = resolvedSymbols[lValue]!!.toString()
+                        val variableName = resolvedSymbols[lValue]!!.toTacName()
                         val varType = lValue.tacType()
                         val result = expressionLLTACGenerator.buildInstructionsForExpression(variableName, varType, node.rValue)
                         instructions.addAll(result.instructions)
@@ -233,16 +236,16 @@ class LLTACGenerator(
                 if (expression == null) {
                     instructions.add(LLTACElement.ret())
                 } else {
-                    val variable = nameEmitter.nextVar()
                     val type = expression.tacType()
+                    val variable = if (type == globalContext.unitType) null else nameEmitter.nextVar()
                     val result = expressionLLTACGenerator.buildInstructionsForExpression(variable, type, expression)
                     instructions.addAll(result.instructions)
-                    instructions.add(LLTACElement.ret(result.finalVariable!!, result.finalType))
+                    instructions.add(LLTACElement.ret(result.finalVariable, result.finalType))
                 }
             }
 
             is ScalarVariableInitializationASTNode -> {
-                val variable = resolvedSymbols[node]!!.toString()
+                val variable = resolvedSymbols[node]!!.toTacName()
                 localVariableTypes[variable] = node.type
                 val result = expressionLLTACGenerator.buildInstructionsForExpression(
                     variable = variable,
@@ -258,7 +261,7 @@ class LLTACGenerator(
             is ArrayDeclarationASTNode -> {
                 val elementType = node.type.arrayElementType()
                 val arrayType = globalContext.arrayOf(elementType)
-                val variable = resolvedSymbols[node]!!.toString()
+                val variable = resolvedSymbols[node]!!.toTacName()
                 localVariableTypes[variable] = arrayType
                 instructions.add(LLTACElement.alloc(variable, arrayType, node.size))
 
@@ -272,7 +275,7 @@ class LLTACGenerator(
                         instructions.addAll(result.instructions)
                         instructions.add(
                             LLTACElement.store(
-                                array = resolvedSymbols[node]!!.toString(),
+                                array = resolvedSymbols[node]!!.toTacName(),
                                 index = indexName,
                                 source = result.finalVariable!!,
                                 arrayType = arrayType,
@@ -307,13 +310,19 @@ class LLTACGenerator(
             }
 
             is DeclareGlobalVariableASTNode -> {
-                node.size?.let { size ->
+                val size = node.size
+                if (size != null) {
                     val elementType = node.arrayElementType()
                     val arrayType = globalContext.arrayOf(elementType)
                     val initializer = (node.expression as? ArrayInitializationExpressionASTNode)
                         ?.args
                         ?.map { it.toGlobalInitializerOperand(elementType) }
-                    instructions.add(LLTACElement.globalArray(resolvedSymbols[node]!!.toString(), arrayType, size, initializer))
+                    instructions.add(LLTACElement.globalArray(resolvedSymbols[node]!!.toTacName(), arrayType, size, initializer))
+                } else {
+                    val type = requireNotNull(node.type)
+                    val initializer = node.expression ?: lltacError("global scalar initializer is required", node)
+                    instructions.add(LLTACGlobalScalar(resolvedSymbols[node]!!.toTacName(), type,
+                        initializer.toGlobalInitializerOperand(type)))
                 }
             }
 
@@ -442,7 +451,7 @@ class LLTACGenerator(
                         SumBranchPattern(
                             variant,
                             condition.arguments.map { argument ->
-                                resolvedSymbols[argument]?.toString()
+                                resolvedSymbols[argument]?.toTacName()
                                     ?: lltacError("missing symbol for sum payload binding", argument)
                             },
                         )
@@ -472,7 +481,26 @@ class LLTACGenerator(
             is IntLiteralExpressionASTNode -> Operand.IntConst(value.toLong())
             is LongLiteralExpressionASTNode -> Operand.LongConst(value)
             is StringLiteralExpressionASTNode -> Operand.StringConst(value)
-            else -> lltacError("unsupported global ${expectedType.render()} array initializer expression", this)
+            is UnaryExpressionASTNode -> {
+                val value = operand.toGlobalInitializerOperand(expectedType)
+                when {
+                    operator.kind == UnaryOperator.Minus && value is Operand.IntConst -> {
+                        val negated = -value.value
+                        if (negated !in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
+                            lltacError("Int overflow in global initializer", this)
+                        }
+                        Operand.IntConst(negated)
+                    }
+                    operator.kind == UnaryOperator.Minus && value is Operand.LongConst -> {
+                        if (value.value == Long.MIN_VALUE) lltacError("Long overflow in global initializer", this)
+                        Operand.LongConst(-value.value)
+                    }
+                    operator.kind == UnaryOperator.Minus && value is Operand.DoubleConst -> Operand.DoubleConst(-value.value)
+                    operator.kind == UnaryOperator.Not && value is Operand.BoolConst -> Operand.BoolConst(!value.value)
+                    else -> lltacError("unsupported unary operation in global initializer", this)
+                }
+            }
+            else -> lltacError("unsupported global ${expectedType.render()} initializer expression", this)
         }
 
     private fun inferLiteralTacType(expression: ExpressionASTNode): TypeSign =

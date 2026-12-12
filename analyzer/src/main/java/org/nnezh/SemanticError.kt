@@ -3,6 +3,7 @@ package org.nnezh
 import org.nnezh.bred.ast.ASTNode
 import org.nnezh.bred.common.FunctionSignature
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.lexer.Position
 
 enum class SemanticErrorType {
     VARIABLE_OVERSHADOW, VARIABLE_REDECLARATION, UNKNOWN_VARIABLE, VARIABLE_CHANGING_IMMUTABLE, UNEXPECTED_LVALUE,
@@ -15,7 +16,7 @@ enum class SemanticErrorType {
 
 sealed interface SemanticDiagnosticDetail {
     data class UnknownVariable(val name: String) : SemanticDiagnosticDetail
-    data class VariableRedeclaration(val name: String) : SemanticDiagnosticDetail
+    data class VariableRedeclaration(val name: String, val previousPosition: Position? = null) : SemanticDiagnosticDetail
     data class ImmutableAssignment(val name: String) : SemanticDiagnosticDetail
     data class TypeMismatch(
         val subject: String,

@@ -130,7 +130,7 @@ sealed class Token {
     // region Literals
     sealed class Literal : Token() {
         data class IntLiteral(
-            val value: Int,
+            val value: Long,
             override val lexeme: String,
             override val position: Position,
         ) : Literal()

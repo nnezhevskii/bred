@@ -902,7 +902,12 @@ class TACInstructionSequenceTest {
   ), declarations = ::verifyComplexShockPreamble)
 
   private fun verifyComplexShockPreamble(preamble: List<LLTACElement>) {
-    verifyIR(types, preamble) {}
+    verifyIR(types, preamble) {
+      expectGlobalScalar("ProgramName", string, Operand.StringConst("Bred data analyzer"))
+      expectGlobalScalar("ProgramVersion", types.doubleType, Operand.DoubleConst(1.0))
+      expectGlobalScalar("DefaultLimit", int, Operand.IntConst(32))
+      expectGlobalScalar("DiagnosticsEnabled", bool, Operand.BoolConst(true))
+    }
   }
 
   @Test
@@ -1005,11 +1010,11 @@ class TACInstructionSequenceTest {
     return fixture("deploymentHealthRadar", mapOf(
       remember to {
         expectFunc(remember, maybe)
-        expectRet(valueCall("Just", maybe, expectParam("value", int)))
+        expectRet(variantCall("Just", maybe, expectParam("value", int)))
       },
       boxScore to {
         expectFunc(boxScore, box)
-        expectRet(valueCall("ScoreBox_Int", box, expectParam("value", int)))
+        expectRet(productCall("ScoreBox_Int", box, expectParam("value", int)))
       },
       "healthLabel" to {
         expectFunc("healthLabel", string)
@@ -1030,11 +1035,11 @@ class TACInstructionSequenceTest {
       },
       "main" to {
         expectFunc("main", unit)
-        val service = valueCall("ServiceSnapshot", serviceType, text("search-index"), intLiteral(64),
-          valueCall("Degraded", health, intLiteral(64)), local = "service")
+        val service = productCall("ServiceSnapshot", serviceType, text("search-index"), intLiteral(64),
+          variantCall("Degraded", health, intLiteral(64)), local = "service")
         val best = valueCall(boxScore, box, expectField(service, "score", int), local = "bestBox")
         val checkpoint = valueCall(remember, maybe, expectField(best, "value", int), local = "checkpoint")
-        val notification = valueCall("Notify", alert, intLiteral(2),
+        val notification = variantCall("Notify", alert, intLiteral(2),
           valueCall("healthLabel", string, expectField(service, "health", health)), local = "alert")
         expectWhen(checkpoint,
           0 to {

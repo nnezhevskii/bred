@@ -64,7 +64,7 @@ object AstCloner {
             is InstanceDeclAstNode -> cloneInstance(node, replacement)
             is ExpressionASTNode -> cloneExpression(node, replacement)
             EmptyNode -> EmptyNode
-            is FunctionArgument -> TODO()
+            is FunctionArgument -> cloneFunctionArgument(node, replacement)
         }
 
     private fun cloneGlobalVariable(
@@ -137,6 +137,7 @@ object AstCloner {
         replacement: TypeReplacement?,
     ): StatementAstNode =
         when (node) {
+            is BlockAstNode -> cloneBlock(node, replacement)
             is ScalarVariableInitializationASTNode -> ScalarVariableInitializationASTNode(
                 name = node.name,
                 type = cloneTypeSign(node.type, replacement),
@@ -153,6 +154,7 @@ object AstCloner {
             is AssignmentStatementAstNode -> AssignmentStatementAstNode(
                 lValue = cloneExpression(node.lValue, replacement),
                 rValue = cloneExpression(node.rValue, replacement),
+                origin = node.origin,
             )
             is CallFunctionStatementAstNode -> CallFunctionStatementAstNode(
                 expression = cloneExpression(node.expression, replacement),
@@ -301,6 +303,7 @@ object AstCloner {
             name = node.name,
             type = cloneTypeSign(node.type, replacement),
             isArray = node.isArray,
+            namePosition = node.namePosition?.let { clonePosition(it) },
         )
 
     private fun cloneLocatedBinaryOperator(node: LocatedBinaryOperator): LocatedBinaryOperator =

@@ -2,6 +2,7 @@ package org.nnezh.org.nnezh.ICGenerator
 
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.bred.common.CallTargetKind
 
 sealed interface LLTACElement {
     companion object {
@@ -209,11 +210,17 @@ sealed interface LLTACElement {
                 arg1 = Operand.Variable(arg1Name, arg1Type),
             )
 
-        fun call(funName: String, resVariable: String?, resType: TypeSign, amountOfArgs: Int): LLTACElement =
+        fun call(
+            funName: String,
+            resVariable: String?,
+            resType: TypeSign,
+            amountOfArgs: Int,
+            kind: CallTargetKind = CallTargetKind.FUNCTION,
+        ): LLTACElement =
             LLTACInstruction(
                 opcode = LLTACOperation.LLTAC_CALL,
                 destination = resVariable?.let { Operand.Variable(name = it, type = resType) },
-                arg1 = Operand.FunctionCall(funName, resType),
+                arg1 = Operand.FunctionCall(funName, resType, kind),
                 arg2 = Operand.IntConst(amountOfArgs.toLong()),
 
             )
@@ -249,6 +256,14 @@ data class LLTACFunc(val name: String, val type: TypeSign): LLTACElement {
     override fun toString() = "func $name"
 }
 
+data class LLTACGlobalScalar(
+    val name: String,
+    val type: TypeSign,
+    val initialValue: Operand,
+) : LLTACElement {
+    override fun toString(): String = "global $name:${type.render()} = $initialValue"
+}
+
 data class LLTACLabel(val name: String): LLTACElement {
     override fun toString() = "$name"
 }
@@ -261,6 +276,6 @@ data class LLTACGlobalStaticArray(
 ) : LLTACElement {
     override fun toString(): String {
         val initializer = initialValues?.joinToString(prefix = " [", postfix = "]") { it.toString() }.orEmpty()
-        return "global $name:${type.name}[$size]$initializer"
+        return "global $name:${type.render()}[$size]$initializer"
     }
 }

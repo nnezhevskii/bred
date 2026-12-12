@@ -91,7 +91,7 @@ class TypeSignParser {
             } else {
                 false
             }
-            arguments += FunctionArgument(name.lexeme, type, isArray)
+            arguments += FunctionArgument(name.lexeme, type, isArray, name.position)
             when (context.top()) {
                 is Token.Punctuation.Comma -> {
                     context.consumeToken()

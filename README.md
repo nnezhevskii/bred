@@ -30,6 +30,12 @@ $env:JAVA_HOME = "C:\Users\Nikita\.jdks\azul-25.0.3"
 
 Stack: Kotlin 2.3, Gradle, JUnit 5, arrow-kt, Kover.
 
+The 2026-12-12 repair and review follow-up pass all 570 tests, including native
+MSVC execution. See the [repair report](docs/REPAIR_REPORT_2026-12-12.md) for
+changes, remaining limitations, and compatibility notes: Int token magnitudes
+are now Long, generated user C function names are internal, and the CLI defaults
+to removing intermediate C files unless `keep-c=true`.
+
 Documented follow-ups live in `docs/TODO.md`. A green module smoke test is:
 
 ```powershell
@@ -119,6 +125,12 @@ val messages: List<String> = CExecutableBuilder().build(
 )
 ```
 
+For programmatic success/failure handling, use
+`buildResult(cLines, Path.of("build/out/program.exe"))`. It returns
+`CBuildResult(executable: Path?, messages: List<String>)`; `isSuccess` is true
+only when a newly produced executable has been installed at the output path.
+The legacy `build` overloads return the same messages.
+
 What it does:
 
 1. Reads `runtime.c` from the active `StandardLibraryProvider`.
@@ -129,13 +141,23 @@ What it does:
 6. Deletes the intermediate `.c` file unless `keepIntermediateC = true`.
 7. Returns compiler output and I/O/build messages as `List<String>`.
 
+An existing C file is never overwritten or deleted. If the implicit C name is
+occupied, the builder creates a unique sibling; an explicitly supplied
+`intermediateCFile` must not exist. The compiler builds into a private staging
+directory. A failed build preserves the previous executable and cannot report
+it as new output. MSVC receives `/utf-8`; string lengths are byte lengths.
+
 The builder reports ordinary build problems in the returned message list: missing `runtime.c`, missing `vcvars64.bat`, compiler failures, interrupted compiler runs, missing output executable, and I/O failures.
 
 ## Language Status
 
-**Implemented:** functions, `val`/`var`, `if`/`while`/`for`, assignments, calls, operators, implicit `stdlib.bred`, extern C function signatures, static arrays (`val arr: Int[n]`, `arr[i]`, `fun f(a: Int[])`), immutable global static arrays (`val arr: Int[n]` at top level), typeclass/instance parsing and template instantiation.
+**Implemented:** functions, `val`/`var`, `if`/`while`/`for`, assignments, calls, operators, implicit `stdlib.bred`, extern C function signatures, static arrays, global arrays and scalar literal constants, product types and field access, sum types with payload patterns in statement `when`, and typeclass/template specialization. Strings use UTF-8 bytes and support copying, concatenation, content comparisons, and embedded NUL.
 
-**Not implemented / restricted:** global `var`, `else if`, member access, user-defined type declarations, type inference for `val x = expr`, mutable static array declarations.
+**Not implemented / restricted:** global `var`, `else if`, inferred `val x = expr`, mutable static array declarations, general postfix chains, and value-producing `when`. Global initializers support primitive literals and unary `-`/`!`; arbitrary constant expressions and calls are not supported.
+
+The executable entry point is `main(): Unit` or `main(): Int`, with no parameters.
+Unit main exits with code 0; Int main returns its result as the process exit code.
+Other signatures produce a diagnostic before native compilation.
 
 Known gaps and follow-ups: [`docs/TODO.md`](docs/TODO.md).
 
@@ -148,14 +170,15 @@ Known gaps and follow-ups: [`docs/TODO.md`](docs/TODO.md).
 | [`docs/TODO.md`](docs/TODO.md) | Actionable items (G-IDs) |
 | [`skills/`](skills/) | Agent rules for tests, grammar maintenance, reviews |
 
-**Canonical valid program:** [`examples/ai_generated.bred`](examples/ai_generated.bred) (`AiGeneratedProgramIntegrationTest`).
+**Stable integration fixture:** [`test-fixtures/deploymentHealthRadar.bred`](test-fixtures/deploymentHealthRadar.bred), checked by parser, analyzer, and root API tests. It uses `Maybe` from `stdlib.bred`.
 
 ## Examples
 
 | File | Role |
 |------|------|
-| `examples/ai_generated.bred` | Normative integration fixture |
-| `examples/3ac.bred` | Array-heavy demo (default CLI input) |
+| `test-fixtures/deploymentHealthRadar.bred` | Stable integration fixture |
+| `examples/ai_generated.bred` | Larger example; not a root test source set |
+| `examples/3ac.bred` | Interactive `Maybe<Int>` and `when` demo (default CLI input) |
 | `examples/simple.bred`, `max.bred`, `sandbox.bred` | Ad-hoc scratch (non-normative) |
 
 ## Tests
@@ -164,3 +187,4 @@ Known gaps and follow-ups: [`docs/TODO.md`](docs/TODO.md).
 - **Root API:** `org.nnezh.root.BredCompilationFactoryTest`.
 - **C backend:** `c-backend/src/test/kotlin`; covers array pointers, local/global static arrays, string concat, C string literal escaping, and logical `!`.
 - **TAC sequences** — [TACInstructionSequenceTest](tac/src/test/kotlin/org/nnezh/lltag/TACInstructionSequenceTest.kt) checks typed instructions, operands and jump targets for the [Bred fixtures](tac/src/test/resources/).
+- **Native regressions:** root execution tests compile with MSVC and verify output, exit codes, and timeouts. They are skipped when MSVC is unavailable. See the [December repair report](docs/REPAIR_REPORT_2026-12-12.md) for verified changes and remaining limits.
