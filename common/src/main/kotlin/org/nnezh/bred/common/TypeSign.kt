@@ -85,22 +85,6 @@ internal data class NamedTypeSign internal constructor(
         get() = true
 }
 
-internal data class ProductTypeSign internal constructor(
-    override val name: String,
-    val fields: LinkedHashMap<String, TypeSign>,
-): TypeSign {
-    override val isPrimitive: Boolean
-        get() = false
-    override val isArray: Boolean
-        get() = false
-    override val isResolved: Boolean
-        get() = true
-    override val arguments: List<TypeSign>
-        get() = emptyList()
-
-    override fun toManglePart(): String = name
-}
-
 internal data class GenericTypeSign internal constructor(
     override val name: String,
 ) : TypeSign {
@@ -134,6 +118,9 @@ public fun TypeSign.toTypeRef(): TypeRef =
 
 public class TypeRegistry {
     private val namedTypes: LinkedHashMap<String, TypeSign> = linkedMapOf()
+    // Product identity is nominal. Resolving fields must not replace the type
+    // already referenced by forward declarations or cached array types.
+    private val productFields = mutableMapOf<String, Map<String, TypeSign>>()
     private val arrayTypes: MutableMap<TypeSign, TypeSign> = mutableMapOf()
 
     public fun declarePrimitive(name: String): TypeSign =
@@ -147,18 +134,13 @@ public class TypeRegistry {
         }
 
     fun declareProductType(name: String, fields: LinkedHashMap<String, TypeSign>): TypeSign {
-        require(fields.values.all { it.isResolved}) { "field type must me resolved, got unresolved in ${name}" }
-        val existing = namedTypes[name]
-        require(existing == null || existing !is PrimitiveTypeSign) {
-            "Type ${name} is not unique"
-        }
-        namedTypes[name] = ProductTypeSign(name, fields)
-        return namedTypes[name]!!
+        require(fields.values.all { it.isResolved }) { "Unresolved field type in '$name'" }
+        val type = declareUserType(name)
+        productFields[name] = fields
+        return type
     }
 
-    fun getProductTypeFields(name: String): Map<String, TypeSign> {
-        return (namedTypes[name] as ProductTypeSign).fields
-    }
+    fun getProductTypeFields(name: String): Map<String, TypeSign> = productFields.getValue(name)
 
     public fun generic(name: String): TypeSign =
         GenericTypeSign(name)

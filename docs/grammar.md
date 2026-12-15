@@ -1,7 +1,9 @@
 # bred - Grammar Reference
 
 This document describes the syntax accepted by the current `lexer` and `parser`
-modules. The `main` module is not used as a source for this document.
+modules. Unless marked as complete programs, examples illustrate individual syntax
+forms and can depend on surrounding declarations. For executable examples and
+their tested stages, see the [example inventory](../README.md#examples).
 
 Source of truth:
 
@@ -11,9 +13,9 @@ Source of truth:
 - `parser/src/test/kotlin/org/nnezh/bred/ast/ParserTest.kt`
 - `parser/src/main/kotlin/org/nnezh/bred/context`
 
-Semantic checks are documented in `docs/semantic_analysis_draft.md`.
+Semantic checks are documented in [Semantic Analysis](semantic_analysis_draft.md).
 The compiler-wide type model and resolution pipeline are documented in
-`docs/type_system.md`.
+[Type System and Compiler Pipeline](type_system.md).
 
 ## 1. Lexical Structure
 
@@ -61,7 +63,8 @@ The parser rejects magnitudes outside `0..2147483647`, except for the magnitude
 
 Integer literals with an uppercase `L` suffix, for example `42L`, become
 `LongLiteralExpressionASTNode` and have semantic type `Long`. Values outside
-the Kotlin `Long` range are lexer errors.
+the positive Kotlin `Long` range are lexer errors. The sign is a separate
+token, so `-9223372036854775808L` also fails when scanning the magnitude.
 
 A dot starts a double literal only when followed by a digit. Therefore `3.`
 lexes as `3` and `.`, `.5` lexes as `.` and `5`, and `1..2` lexes as
@@ -159,7 +162,8 @@ Type declarations are represented as `DeclareTypeASTNode` values in
 ### 4.1 Product Types
 
 ```ebnf
-productTypeDecl ::= "type" [ "mut" ] identifier genericParams?
+typeParams      ::= "<" identifier { "," identifier } ">" ;
+productTypeDecl ::= "type" [ "mut" ] identifier [ typeParams ]
                     "(" [ productField { "," productField } ] ")" ;
 productField    ::= identifier ":" typeSign ;
 ```
@@ -167,7 +171,6 @@ productField    ::= identifier ":" typeSign ;
 Examples:
 
 ```bred
-type Person(name: String, age: Int)
 type Address(city: String)
 type Person(name: String, age: Int, address: Address)
 type Box<T>(value: T)
@@ -180,24 +183,41 @@ The optional `mut` keyword is stored as
 assignment only when the owner product type was declared with `mut`; the
 mutability of the root variable binding does not control field assignment.
 
-Field type syntax uses the full `typeSign` grammar, so product fields may refer
-to generic arguments and generic named types:
+Field types accept the full `typeSign` grammar. Given the earlier `Person`
+declaration, a field can use a specialization of a generic product.
 
 ```bred
 type Box<T>(value: T)
 type PersonBox(value: Box<Person>)
 ```
 
+The compiler specializes `Box<Person>` before the final resolution pass.
+For a local `person: Person`, construct the wrapper with
+`PersonBox(Box<Person>(person))`.
+
 The parser rejects duplicate field names inside one product type declaration.
-Trailing commas are invalid.
+Trailing commas are invalid. Product and sum type parameters are plain
+identifiers. The constraints allowed in function generic parameters are
+rejected here. Empty products such as `type Empty()` have a zero-argument
+constructor and no accessible fields.
+
+Products can refer to later declarations. For example, `type A(b: B)` may
+precede `type B(n: Int)`. The C backend orders definitions by their fields,
+including sum payloads. A by-value cycle such as `type Node(next: Node)`
+has no finite layout and fails during C generation. Recursive generic
+expansion such as `Node<T>(next: Node<T>)` fails during specialization.
 
 Product type names are registered by `ProgramContextCollector`. Constructor
-calls use normal call syntax; during semantic analysis a call whose name matches
-a product type is treated as a constructor and its argument types are matched
-against the declared field types in field order.
+calls use normal call syntax. An ordinary function with a matching signature
+takes precedence over a constructor. When a product constructor is selected,
+its argument types must match the declared field types in order. Construct
+products and sums inside functions because global initializers are restricted.
 
 ```bred
-val person: Person = Person("Nika", 7, Address("Berlin"))
+fun city(): String {
+    val person: Person = Person("Nika", 7, Address("Berlin"))
+    return person.address.city
+}
 ```
 
 Product field access is part of the expression grammar. Product field
@@ -208,9 +228,9 @@ for example `person.address.city`.
 ### 4.2 Sum Types
 
 ```ebnf
-sumTypeDecl     ::= "type" identifier genericParams? "=" sumVariant
+sumTypeDecl     ::= "type" identifier [ typeParams ] "=" sumVariant
                     { "|" sumVariant } ;
-sumVariant      ::= identifier variantTypeArguments? variantFields? ;
+sumVariant      ::= identifier [ variantTypeArguments ] [ variantFields ] ;
 variantTypeArguments ::= "<" typeSign { "," typeSign } ">" ;
 variantFields   ::= "(" [ variantField { "," variantField } ] ")" ;
 variantField    ::= identifier ":" typeSign ;
@@ -235,18 +255,26 @@ named field list is treated as a positional payload constructor with synthetic
 field names `value0`, `value1`, and so on:
 
 ```bred
-val a: MaybeInt = Nothing
-val b: MaybeInt = Just(1)
+fun choose(flag: Boolean): MaybeInt {
+    if (flag) { return Just(1) }
+    return Nothing
+}
 ```
 
-Generic sum types are monomorphized by `TemplateInstantiator` when a concrete
-variant constructor call provides enough type information, for example
-`Just<T>(value)` inside a generic function.
+For bare nullary variants, a visible variable takes precedence. If multiple
+sums expose the same nullary name, unqualified selection can fail (G-72).
+
+Generic sums can be specialized by an explicit call such as `Just<T>(value)`
+inside a generic function. A concrete type in a function signature also
+registers its constructors. An implicit call such as `Just(2)` can use a
+unique matching constructor from a later declaration. See
+[template instantiation](type_system.md#8-template-instantiation) and
+[ambiguous calls](semantic_analysis_draft.md#62-calls).
 
 ## 5. Functions
 
 ```ebnf
-functionDecl  ::= "fun" identifier genericParams? functionParams returnType? block ;
+functionDecl  ::= "fun" identifier [ genericParams ] functionParams [ returnType ] block ;
 genericParams ::= "<" genericParam { "," genericParam } ">" ;
 genericParam  ::= identifier [ ":" identifier { "+" identifier } ] ;
 functionParams ::= "(" [ functionParam { "," functionParam } ] ")" ;
@@ -269,10 +297,14 @@ fun sortAndPrint<A: Ordered + Printable>(a: A) { prettyPrint(a) }
 fun pair<A: Printable, B>(a: A, b: B): Pair<A, B> { return makePair(a, b) }
 ```
 
-Parameter arrays use `Type[]` and are represented as a parsed element
+The first two declarations show alternative spellings of a single main.
+The last three assume declarations for their constraints and helper functions.
+
+Parameter arrays can use `Type[]` and are represented as a parsed element
 `TypeRef` plus `FunctionArgument.isArray = true`; later phases use
 `ProgramGlobalContext.arrayOf(elementType)` for the actual `Array<T>` type.
-Sized parameter arrays such as `Int[3]` are not supported.
+The type spelling `Array<Int>` also works as a parameter. Sized parameter
+arrays such as `Int[3]` are not supported.
 
 Trailing commas in generic parameter lists and function parameter lists are
 invalid.
@@ -286,9 +318,11 @@ After parsing a function body, if the top-level block has no
 ReturnFunctionStatementAstNode(expression = null, explicit = false)
 ```
 
-This happens regardless of the declared return type. The semantic analyzer must
-reject a non-`Unit` function whose only function-level return is synthetic.
-Nested returns do not suppress the synthetic return.
+This happens regardless of the declared return type. The semantic analyzer
+ignores this synthetic return when checking flow. A non-Unit function still
+needs a guaranteed explicit return: for example, both branches of a top-level
+if/else returning values satisfy the check. Returns only inside loops do not.
+Nested returns do not suppress the parser's synthetic return insertion.
 
 ## 6. Typeclasses and Instances
 
@@ -355,16 +389,16 @@ staticArrayValDecl ::= "val" identifier ":" typeSign "[" intLiteral "]"
 arrayInitList  ::= "[" [ expression { "," expression } ] "]" ;
 ```
 
-Only `val` arrays are parsed by `VariableInitializationParser`. `var xs:
-Int[3]` is not accepted by the array-declaration branch.
+Only `val` enters the sized-array declaration branch of
+`VariableInitializationParser`. It rejects `var xs: Int[3]`.
 
 Examples:
 
 ```bred
 val answer: Int = 42
-val values: Int[3]
+val uninitialized: Int[3]
 val values: Int[3] = [1, 2, 3]
-val values: Array<Int>[3]
+val explicitArray: Array<Int>[3]
 
 fun main(): Unit {
     val n: Int = 1
@@ -380,18 +414,27 @@ accepted for top-level immutable globals, for example `val values: Int[3]`.
 
 Array sizes in declarations must be integer literals. `val xs: Int[n]` and
 `val xs: Int[]` are invalid. Array initializers reject scalar right-hand sides,
-trailing commas, and consecutive commas.
+trailing commas, and consecutive commas. `Int[0] = []` declares an empty
+array with no valid index. Direct access and access through immutable aliases
+to a known empty array are rejected. Lists are parsed as expressions, but semantic analysis only
+accepts them as direct initializers of sized arrays.
+
+Local declarations without a size such as `val b: Array<Int> = a` bind a
+reference to existing storage. Writing `b[0]` also changes `a[0]`. Using
+`var` permits rebinding the reference to another array. Array returns must
+pass the [lifetime check](semantic_analysis_draft.md#85-returning-arrays).
 
 Global static arrays are emitted as C global storage. The current TAC/C lowering
 supports absent initializers and lists of primitive literals with unary `-` or
 `!`. Global scalar `val` declarations support the same constant forms and emit
 explicit global storage. Other initializer forms produce a lowering diagnostic;
-richer compile-time expressions are tracked in `docs/TODO.md`.
+richer compile-time expressions are tracked in [G-61](AST_TAC_TODO.md#g-61).
 
 ## 8. Blocks and Statements
 
 ```ebnf
 block     ::= "{" { statement } "}" ;
+callStmt  ::= identifier callSuffix ;
 
 statement ::= valDecl
             | varDecl
@@ -420,8 +463,13 @@ Statement dispatch is based on the first token:
 | `identifier` followed by `(` | call statement |
 | `identifier` otherwise | assignment |
 
-Bare expression statements, indirect call statements such as `(f)()`, and
-literal-starting statements are rejected.
+The rule for `callStmt` describes supported calls. The dispatcher requires an
+identifier followed by `(`. A standalone `pass<Int>(7)` takes the assignment
+route and fails, even though explicit type arguments work in expressions.
+The call parser delegates to the expression parser, so a call followed by
+arithmetic such as `f() + 1` can parse as a statement and fail later during
+TAC generation (G-14). Indirect calls such as `(f)()` and literal-starting
+statements are rejected.
 
 ### 8.1 Assignment
 
@@ -528,7 +576,7 @@ The parser stores `for` as a desugared block:
 }
 ```
 
-The right boundary is exclusive. For example, `for (i in 0 to size)` visits
+Both bounds are evaluated once, in declaration order. The right boundary is exclusive. For example, `for (i in 0 to size)` visits
 indexes `0` through `size - 1`.
 
 The internal right-border name is `$_right_border` plus the counter name; `$`
@@ -574,7 +622,7 @@ right-associative and bind tighter than multiplicative operators.
 
 | Precedence | Operators |
 |------------|-----------|
-| 1 | `||` |
+| 1 | `\|\|` |
 | 2 | `&&` |
 | 3 | `==`, `!=` |
 | 4 | `<`, `>`, `<=`, `>=` |
@@ -592,12 +640,18 @@ Field access may not be applied to arbitrary expressions:
 not part of the current grammar. Indirect calls such as `(f)()` are not part of
 the grammar.
 
+Equality and inequality require the same operand type. Products compare
+their fields, including nested values. For sums, the variant must match and
+only that variant's payload participates. Two values of the same empty
+product are equal. String equality uses the complete UTF-8 byte sequence.
+Arrays compare by storage identity. See [operator rules](semantic_analysis_draft.md#72-binary-operators).
+
 Function call arguments reject trailing commas. Array initialization lists
 permit `[]` but reject `[1,]` and `[1,, 2]`.
 
 `when` is accepted in expression position but currently has semantic type
-`Unit`. TAC lowering supports it as a statement; using it as a value-producing
-expression is not supported by the active pipeline.
+`Unit`. TAC lowering supports statement form only. Even `return when (...)`
+in a Unit function may pass analysis and fail at the TAC stage (G-98).
 
 ## 10. Known Restrictions
 
@@ -614,9 +668,12 @@ expression is not supported by the active pipeline.
   as `TypeRef`; unknown concrete names are rejected later by
   `ProgramTypeResolver`.
 - No mutable static array declaration syntax.
+- The C backend rejects `Unit` in product fields and sum payloads, including
+  fields that become `Unit` during specialization. Functions may return `Unit`.
 - Sum values are lowered as by-value tagged structs with flattened payload
   fields, not as union/pointer runtime values.
-- Recursive product and sum layouts are not specified.
+- Recursive by-value layouts are rejected. Assigning array references into
+  nested array slots is also unsupported.
 
 
 

@@ -7,6 +7,84 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 class SemanticRegressionTest {
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "fun f() { val a: Int[0] = [] val n: Int = a[0] }",
+        "fun f(i: Int) { val a: Int[0] a[i] = 3 }",
+        "val a: Int[0] = [] fun f() { val b: Array<Int> = a val c: Array<Int> = b c[0] = 37 }",
+        "val a: Int[0] fun f(): Int { return a[0] }",
+    ])
+    fun `known empty arrays have no readable or writable index`(source: String) {
+        assertSemanticError(source, SemanticErrorType.EMPTY_ARRAY_ACCESS)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "fun f(xs: Array<Array<Int>>) { val local: Int[1] xs[0] = local }",
+        "fun f(xs: Array<Array<Int>>) { val view: Array<Array<Int>> = xs val local: Int[1] view[0] = local }",
+        "fun put(xs: Array<Array<Int>>, src: Int[]) { xs[0] = src }",
+    ])
+    fun `array references cannot escape through a nested array slot`(source: String) {
+        assertSemanticError(source, SemanticErrorType.UNSAFE_ARRAY_STORE)
+    }
+
+    @Test
+    fun `empty initializer does not permanently mark a rebindable array empty`() {
+        assertNoSemanticDiagnostics("""
+            fun f() {
+                val empty: Int[0] = []
+                val one: Int[1] = [1]
+                var ref: Array<Int> = empty
+                ref = one
+                ref[0] = 42
+            }
+        """.trimIndent())
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "fun f(): Array<Int> { val a: Int[0] = [] return a }",
+        "fun f(): Array<Int> { val a: Int[1] val b: Array<Int> = a val c: Array<Int> = b return c }",
+        "fun f(a: Int[]): Array<Int> { if (true) { val a: Int[1] return a } return a }",
+        "fun f(a: Int[]): Array<Int> { var b: Array<Int> = a val local: Int[1] b = local return b }",
+        "fun pass(a: Int[]): Array<Int> { return a } fun f(): Array<Int> { val x: Int[1] return pass(pass(x)) }",
+        "fun pick(a: Int[], b: Int[]): Array<Int> { return b } fun f(xs: Int[]): Array<Int> { val x: Int[1] return pick(xs, x) }",
+    ])
+    fun `return refuses an array that may refer to local storage`(source: String) {
+        assertSemanticError(source, SemanticErrorType.UNSAFE_ARRAY_RETURN)
+    }
+
+    @Test
+    fun `return through specialized identity cannot hide local array storage`() {
+        val source = "fun identity<T>(a: T): T { return a } fun f(): Array<Int> { val x: Int[1] return identity(x) }"
+        analyzeAfterTemplateInstantiation(source).fold(
+            ifLeft = { errors ->
+                val error = assertInstanceOf(SemanticError.TypeSemanticError::class.java, errors.single())
+                assertEquals(SemanticErrorType.UNSAFE_ARRAY_RETURN, error.errorType)
+            },
+            ifRight = { error("Expected unsafe return after specialization") },
+        )
+    }
+
+    @Test
+    fun `array views from parameters and globals can leave the function`() {
+        assertNoSemanticDiagnostics("""
+            val shared: Int[2] = [1,2]
+            fun pass(xs: Int[]): Array<Int> { return xs }
+            fun choose(xs: Array<Int>, flag: Boolean): Array<Int> {
+                val a: Array<Int> = pass(xs)
+                if (flag) { return pass(a) }
+                return shared
+            }
+        """.trimIndent())
+    }
+
+    @Test
+    fun `array lifetime does not mask an incorrect return type`() {
+        assertSemanticError("fun f(): Array<Long> { val a: Int[1] return a }",
+            SemanticErrorType.METHOD_HAS_WRONG_RETURN)
+    }
+
     @Test
     fun `analysis records function selection separately from bare variant selection`() {
         val result = analyzeAfterTemplateInstantiation("type Flag = Off | On fun Off(): Flag { return On } fun f() { Off() }")

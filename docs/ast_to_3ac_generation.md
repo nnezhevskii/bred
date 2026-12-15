@@ -6,7 +6,7 @@ stage that turns the resolved, instantiated, semantically checked Bred AST into
 low-level three-address code (`LLTACElement`).
 
 The next layer, 3AC to C, is documented separately in
-`docs/3ac_to_c_generation.md`.
+[3AC to C Generation](3ac_to_c_generation.md).
 
 ## 1. Scope and Inputs
 
@@ -15,8 +15,10 @@ The next layer, 3AC to C, is documented separately in
 1. parsing into `ProgramRoot`;
 2. context collection;
 3. type resolution through `ProgramTypeResolver`;
-4. template/typeclass instantiation through `TemplateInstantiator`;
-5. semantic analysis through `SemanticAnalyzer.analyzeWithResult`.
+4. context recollection and template/typeclass instantiation through `TemplateInstantiator`;
+5. context recollection and a final `ProgramTypeResolver` pass;
+6. semantic analysis through `SemanticAnalyzer.analyzeWithResult`, sharing the
+   context from step 5. There is no collector after the final resolver.
 
 The generator requires:
 
@@ -42,7 +44,7 @@ Every generated item implements `LLTACElement`:
 |---------|---------|
 | `LLTACFunc(name, type)` | Function boundary and return type. Printed as `func name`. |
 | `LLTACLabel(name)` | Control-flow target. |
-| `LLTACInstruction(opcode, destination, arg1, arg2)` | Ordinary 3AC instruction. |
+| `LLTACInstruction(opcode, destination, arg1, arg2, location)` | Ordinary 3AC instruction; optional source location is used by checked Int addition. |
 | `LLTACRetInstruction(value)` | Return instruction. `value == null` means `Unit`. |
 | `LLTACGlobalStaticArray(name, type, size, initialValues)` | Top-level static array declaration. |
 | `LLTACGlobalScalar(name, type, initialValue)` | Top-level primitive constant storage. |
@@ -86,6 +88,11 @@ This order matters for the C backend:
 - struct metadata appears before function bodies;
 - global static arrays appear before function prototypes;
 - function definitions appear after type/global metadata.
+
+The TAC list keeps source order within the type declarations. The
+[C backend](3ac_to_c_generation.md#41-struct-definitions) orders their
+definitions using the by-value field dependencies. It also checks for cycles.
+An empty product has no `FIELD` instruction.
 
 Typeclasses and instances are not visited by the root traversal. The active
 pipeline expects `TemplateInstantiator` to clone needed instance methods into
@@ -159,29 +166,37 @@ Rules:
 
 - every sum struct has `tag:Int`;
 - payload fields are flattened into the owner struct;
-- flattened field name is `<Variant>_<field>`;
+- when neither name contains an underscore, the field is `<Variant>_<field>`;
+- if either name contains an underscore, prefix that spelling with
+  `v<variant length>_`. The length is Kotlin `String.length` for the
+  original variant identifier. For example, `A(b_c: Int)` uses `v1_A_b_c`
+  and `A_b(c: Int)` uses `v3_A_b_c`. The struct declaration, variant
+  metadata and payload loads use the same spelling;
 - type-argument payloads use synthetic field names from context, such as
   `value0`, so `Just<Int>` becomes `Just_value0`;
 - variant tags are declaration indexes.
 
 If `globalContext.sumDefinition(type)` is absent, the generator emits nothing
-for that sum declaration. In the normal resolved pipeline this should not
-happen.
+for that declaration. In the [G-102 direct API check](AST_TAC_TODO.md#g-102),
+clearing `sumTypes` after analysis removed every layout instruction for S
+while `GET_PARAM` continued to use S. Keep the final context intact through
+lowering. Re-analyze after cloning the AST ([G-99](AST_TAC_TODO.md#g-99)).
 
 ## 6. Global Variables
 
 Top-level arrays and primitive scalar constants lower to explicit storage:
 
 ```text
-global values:Array<Int>[3] [1:Int, 2:Int, 3:Int]
-global limit:Int = 7:Int
+global global_limit_18:Int = 7:Int
+global global_a_19:Array<Int>[1] [-1:Int]
 ```
 
 Rules:
 
 - `DeclareGlobalVariableASTNode.size != null` emits `LLTACGlobalStaticArray`;
 - element type is the declared type normalized to `Array<T>`;
-- initializer is accepted only when it is an array literal;
+- a sized array can omit its initializer or use an array literal. The numeric
+  symbol suffixes above are illustrative and depend on declarations in scope.
 - initializer elements may be literal `Boolean`, `Double`, `Int`, `Long`, or
   `String`;
 - unary numeric `-` and Boolean `!` are evaluated for scalar/array constants;
@@ -196,11 +211,14 @@ Rules:
 `BlockAstNode` lowers by concatenating every statement's 3AC.
 
 There is no explicit block/scope marker in 3AC. Local names must already be
-safe for C-level function scope.
+distinct across source scopes. `SymbolId.toTacName()` supplies that identity;
+the C backend separately handles identifier spelling.
 
 ### 7.2 Scalar Local Declaration
 
 `ScalarVariableInitializationASTNode(name, type, expression, isMutable)`:
+
+Here `name` means the resolved symbol's TAC name, not the source spelling.
 
 1. records `name -> type` in `localVariableTypes`;
 2. lowers the initializer with preferred destination `name`;
@@ -227,7 +245,11 @@ STORE array:Array<T> indexTmp:Int valueTmp:T
 
 Rules and edge cases:
 
-- arrays are function-local static C arrays in the next layer;
+- a sized declaration with zero elements emits `ALLOC` of size zero and no stores.
+  The backend chooses the physical storage size.
+- a local unsized alias uses a regular assignment or call result and shares
+  the source array's storage. The analyzer rejects [unsafe returns](semantic_analysis_draft.md#85-returning-arrays)
+  before lowering.
 - array initializer expressions are only lowered in declaration context;
 - `ArrayInitializationExpressionASTNode` used as a standalone expression is a
   TAC generation error;
@@ -274,9 +296,9 @@ Unsupported lvalue kinds throw `unexpected lvalue for TAC generation`.
 (`expression.tacType()`) for the call target. It passes `variable = null` to
 discard the result, so `readInt()` as a statement emits `CALL readInt:Int 0:Int`.
 
-This is valid for function calls with no result destination. Literal/calc
-expressions in statement position are not expected by parser/semantic rules and
-can fail because many expression forms require a destination.
+The statement parser routes an identifier followed by `(` to the expression
+parser. A larger expression such as `f() + 1` can therefore reach this point.
+Binary lowering requires a destination and rejects this case (G-14).
 
 ### 7.6 If Statement
 
@@ -312,7 +334,7 @@ endLabel:
 `ForStatementAstNode` already contains desugared block content from parsing.
 The generator simply visits `desugaredContent`.
 
-The active desugaring is documented in `docs/grammar.md`; the generator does
+The active desugaring is documented in the [grammar](grammar.md); the generator does
 not know original `for` bounds. The user body is a nested `BlockAstNode` and
 the following assignment carries `AssignmentOrigin.FOR_INCREMENT`. Cloning,
 resolution, and specialization preserve that origin. Flow analysis recognizes
@@ -461,17 +483,19 @@ For a visible zero-argument constructor, such as a nullary sum variant:
 CALL dest:OwnerType Constructor:OwnerType[SUM_CONSTRUCTOR] 0:Int
 ```
 
-The selected target comes from `resolvedCalls`, after ordinary bindings have
-been checked in `resolvedSymbols`. Product nullary constructors use
+The analyzer prefers an existing variable binding. Lowering reads the
+constructor fact from `resolvedCalls` if present and otherwise gets the
+variable's symbol from `resolvedSymbols`. Product nullary constructors use
 `PRODUCT_CONSTRUCTOR` instead. Neither path re-resolves the source name.
 
 ### 8.3 Binary Expression
 
-Both operands are lowered into temporaries, then mapped by operator:
+Both operands are lowered in source order. An existing variable can be used
+directly. Computed operands normally use temporaries.
 
 | Bred operator | 3AC opcode |
 |---------------|------------|
-| `+` | `ADD` |
+| `+` | `ADD_i32` for Int/Int; `ADD` for Long, Double, or String |
 | `-` | `SUB` |
 | `*` | `MUL` |
 | `/` | `DIV` |
@@ -483,7 +507,7 @@ Both operands are lowered into temporaries, then mapped by operator:
 | `<=` | `LE` |
 | `>=` | `GE` |
 | `&&` | `AND` |
-| `||` | `OR` |
+| `\|\|` | `OR` |
 
 Shape:
 
@@ -492,6 +516,9 @@ Shape:
 <right into rightTmp>
 OP dest:ResultType leftTmp:LeftType rightTmp:RightType
 ```
+
+`ADD_i32` carries the operator position for the runtime overflow diagnostic.
+Other arithmetic opcodes do not imply overflow checks.
 
 No short-circuit lowering exists for `&&` or `||`; both operands are lowered
 before `AND`/`OR`.
@@ -659,6 +686,6 @@ Primary coverage lives in:
   generics, and TAC shape;
 - `tac/src/test/kotlin/org/nnezh/lltag/TACInstructionSequenceTest.kt` for typed
   instruction sequences derived from the programs in `tac/src/test/resources`;
-- `tac/src/test/resources/deploymentHealthRadar.bred` for a compact fixture
+- `tac/src/test/resources/deploymentHealthRadar.bred` for a standalone TAC fixture
   covering product fields, generic products/sums, and sum payload patterns.
 

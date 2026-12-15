@@ -11,7 +11,7 @@ Source of truth:
 - `analyzer/src/test/kotlin/org/nnezh/SemanticAnalyzerTest.kt`
 - `analyzer/src/test/kotlin/org/nnezh/SemanticAnalyzerTestSupport.kt`
 - shared context and signatures in `common` and `parser/src/main/.../context`
-- compiler-wide type ownership in `docs/type_system.md`
+- compiler-wide type ownership in the [type system guide](type_system.md)
 
 ## 1. Public API
 
@@ -26,6 +26,12 @@ Result shape:
 
 - `Left(List<SemanticError>)`: at least one critical semantic error.
 - `Right(List<SemanticWarning>)`: no critical errors; warnings may be present.
+
+The warning-list shape belongs to `analyze`. `analyzeWithResult` returns
+`Right(SemanticAnalysisResult)` with `warnings`, `expressionTypes`,
+`resolvedSymbols`, and `resolvedCalls`. All three fact maps use AST object
+identity. Root/TAC compilation currently consumes the facts but does not expose
+warnings in its successful result (G-103).
 
 Tests normally require no errors and no warnings unless a warning is the
 expected result.
@@ -44,7 +50,7 @@ Template/typeclass integration tests use the full front half of the compiler:
 ```text
 source -> Lexer -> AbstractSyntaxTreeBuilder -> ProgramContextCollector
        -> ProgramTypeResolver -> ProgramContextCollector -> TemplateInstantiator
-       -> ProgramContextCollector -> ProgramTypeResolver -> ProgramContextCollector
+       -> ProgramContextCollector -> ProgramTypeResolver
        -> SemanticAnalyzer
 ```
 
@@ -139,6 +145,9 @@ BLOCK_CONTAINS_MORE_THAN_ONE_RETURN
 BLOCK_CONTAINS_CODE_AFTER_RETURN
 METHOD_HAS_NO_RETURN
 METHOD_HAS_WRONG_RETURN
+UNSAFE_ARRAY_RETURN
+UNSAFE_ARRAY_STORE
+EMPTY_ARRAY_ACCESS
 EXPLICIT_RETURN_IS_EXPECTED
 UNKNOWN_FIELD
 ```
@@ -187,14 +196,12 @@ emitted by the current analyzer, for example `FUNCTION_IS_USED_AS_VARIABLE` and
 
 For scalar local declarations:
 
-1. Check whether the name exists in the current or parent scope.
-2. If it exists in the current scope, emit `VARIABLE_REDECLARATION`.
-3. If it exists only in a parent scope, emit warning `VARIABLE_OVERSHADOW`.
-4. Hide the declared name while analyzing the initializer, so self-reference
+1. Hide the declared name while analyzing the initializer, so self-reference
    reports `UNKNOWN_VARIABLE`.
-5. Analyze the initializer expression.
-6. Require the declared type to equal the initializer expression type.
-7. Put the declared name in scope.
+2. Analyze the initializer expression and require its type to equal the declared type.
+3. Register the declaration once. A name already in the current scope produces
+   `VARIABLE_REDECLARATION`; a name found only in a parent scope produces
+   `VARIABLE_OVERSHADOW`. Successful registration allocates the binding's symbol ID.
 
 The same redeclaration and shadowing policy is used for global scalar
 variables.
@@ -239,7 +246,9 @@ name + argument `TypeSign` list from the active `ProgramGlobalContext`
 
 Return type and parameter names are not part of duplicate detection. Therefore
 same name and same argument types with a different return type is
-`REDEFINE_FUNCTION`.
+`REDEFINE_FUNCTION` when sent directly to the analyzer. In the full pipeline,
+ordinary overloads with distinct signatures may fail earlier in template
+instantiation with `Generated function name collision` (G-87).
 
 Array parameters are registered as `Array<elementType>`:
 
@@ -263,8 +272,8 @@ For a function call:
 4. If no function signature matches, try constructor metadata by exact
    constructor name and argument types. Product constructors return the product
    type; sum variant constructors return the owning sum type.
-5. If constructor candidates exist for the name but no constructor matches,
-   emit `CONSTRUCTOR_IS_FOUND_BUT_WRONG_ARGUMENTS`.
+5. If constructors exist for this name, require exactly one match. Both
+   zero matches and multiple matches produce `CONSTRUCTOR_IS_FOUND_BUT_WRONG_ARGUMENTS`.
 6. If function candidates exist for the name but no function matches and there
    are no constructor candidates, emit `FUNCTION_EXISTS_BUT_WRONG_ARGUMENTS`.
 7. If no function or constructor with that name exists, emit
@@ -274,14 +283,25 @@ For a function call:
    name also names a constructor. Constructor selection records either
    `PRODUCT_CONSTRUCTOR` or `SUM_CONSTRUCTOR`; lowering does not repeat lookup.
 
+For a sum variant nested inside a generic call, [template instantiation](type_system.md#8-template-instantiation)
+also checks for a matching function before using the variant's result type.
 Forward function references are valid because all user functions are registered
-before bodies are visited.
+before bodies are visited. Global initializers are analyzed earlier, before
+user function registration (G-50).
 
 Function names are not first-class values. A bare function name in expression
 position is analyzed as a variable and normally produces `UNKNOWN_VARIABLE`.
 Bare nullary constructor names, such as `Nothing`, are accepted as expressions
 when exactly one zero-argument constructor with that name is visible in the
 global context.
+
+For example, suppose both `type A = Take(value: Int) | Empty` and
+`type B = Take(value: Int) | Empty` are in scope. In a function body,
+`val a: A = Take(2)` fails at step 5. The declared result type does not
+break the tie. A bare `Empty` produces `UNKNOWN_VARIABLE` when no variable
+of that name exists. Inside a generic identity call, `id(Take(2))` fails
+earlier during specialization with `Cannot infer return type for function Take`.
+These three cases are tracked together under [G-72](TODO.md#g-72).
 
 ## 7. Expression Type Rules
 
@@ -324,8 +344,17 @@ analyzer's `TypeValidator` facade, defines:
 | `+` | `Int`/`Int`, `Long`/`Long`, `Double`/`Double`, `String`/`String` | operand type |
 | `-`, `*`, `/` | `Int`/`Int`, `Long`/`Long`, `Double`/`Double` | operand type |
 | `%` | `Int`/`Int`, `Long`/`Long` | operand type |
-| `&&`, `||` | `Boolean` and `Boolean` | `Boolean` |
+| `&&`, `\|\|` | `Boolean` and `Boolean` | `Boolean` |
 | `<`, `>`, `<=`, `>=` | numeric/numeric or `String`/`String` | `Boolean` |
+
+Products of the same type compare field by field. Empty products of that
+type compare equal. Sums compare tags and the payload of the selected variant.
+Nested values follow the same rules. String operators compare content through
+`bred_compare_string`, including embedded NUL. Arrays compare by storage identity.
+The [C backend](3ac_to_c_generation.md#74-binary-operations) implements `!=`
+as the negation of structural equality for products and sums.
+Both sides of `&&` and `||` are evaluated
+during lowering, including calls with side effects.
 
 There is no numeric promotion for arithmetic. `Int + Double`, `Int + Long`,
 and `Long + Double` are rejected.
@@ -393,9 +422,38 @@ For `values[index]`, the analyzer:
 2. requires `type.isArray`;
 3. analyzes `index`;
 4. requires the index type to be `Int`;
-5. stores `type.elementTypeOrNull` on the access expression.
+5. rejects access to a known empty array with `EMPTY_ARRAY_ACCESS`;
+6. stores `type.elementTypeOrNull` on the access expression.
 
 Using array access on a scalar variable produces `ARRAY_IS_EXPECTED_BUT_GOT_SCALAR`.
+
+The empty-array check covers local and global sized declarations and chains
+of immutable references. A rebindable `var`, a parameter or a call result
+does not carry a known length. There is no general runtime bounds check.
+Storing an array reference into a nested slot is rejected with
+`UNSAFE_ARRAY_STORE` because that slot may outlive the referenced array.
+This conservative rule also rejects stores of caller-owned array references.
+
+### 8.5 Returning Arrays
+
+After checking the return type, the analyzer checks whether the array's
+storage can outlive the current call. A failed check produces
+`UNSAFE_ARRAY_RETURN` on the explicit return, before TAC generation.
+
+- Parameters and globals can be returned. A local sized array cannot.
+- A local `val` alias inherits the result for its initializer at declaration
+  time. Later shadowing does not affect that binding.
+- A function call returning an array is safe to return only if every array
+  argument is safe to return. The check applies recursively to nested calls
+  and also runs on specialized functions.
+- The check is conservative. A `var` reference could be rebound and is
+  rejected even if it happens to be unchanged. The analyzer does not infer
+  which argument a particular callee returns. Other array expressions whose
+  lifetime is unknown are rejected as well.
+
+Passing a local array to a function and using the result inside the caller
+is valid. For instance, `val view: Array<Int> = pass(local)` can be indexed
+while `local` is alive, but `return view` would let it escape.
 
 ## 9. Product and Sum Types
 
@@ -412,7 +470,10 @@ constructor metadata after ordinary functions:
 ```bred
 type Person(name: String, age: Int)
 
-val person: Person = Person("Nika", 7)
+fun age(): Int {
+    val person: Person = Person("Nika", 7)
+    return person.age
+}
 ```
 
 The argument list must match the product fields exactly by type and position.
@@ -445,8 +506,10 @@ product constructors:
 ```bred
 type MaybeInt = Nothing | Just<Int>
 
-val a: MaybeInt = Nothing
-val b: MaybeInt = Just(1)
+fun choose(flag: Boolean): MaybeInt {
+    if (flag) { return Just(1) }
+    return Nothing
+}
 ```
 
 The constructor result type is the owning sum type. Wrong payload types produce
@@ -466,9 +529,11 @@ type is a known sum type:
   field types;
 - duplicate variant branches and unknown variant names are rejected as
   `TYPE_CHECKER_INCOMPATIBLE_TYPES`;
-- a branch condition that is not a bare variant expression is analyzed normally
-  and must have the same type as the subject;
-- without `else`, the set of bare variant branches must cover every variant.
+- a condition that is neither a bare variant nor a payload pattern is analyzed
+  as an expression and must have the same type as the subject. It uses the
+  same equality rules as `==`.
+- without `else`, recognized bare variants and payload patterns together must
+  cover all variants. An ordinary expression does not contribute to coverage.
 
 All branch bodies are analyzed as blocks under a branch-local scope. Payload
 bindings are visible inside the branch body and do not escape after the branch.
@@ -569,13 +634,30 @@ random(Int, Int): Int
 currentTimeMillis(): Long
 ```
 
-The semantic tests cover representative externs such as `println`,
-`readInt`, `stringEquals`, `longToString`, and `currentTimeMillis`.
+The list above is the **frontend signature set**. The default root API also
+loads [stdlib.bred](../stdlib.bred), which declares `Maybe<T>`, `printInt`,
+`printLong` and `printDouble`. The standalone TAC API only supplies externs.
+
+The following inventory compares [ExternalFunctionSpecs](../common/src/main/kotlin/org/nnezh/bred/common/ExternalFunctionSpecs.kt)
+with the definitions in [runtime.c](../runtime.c) at `9fec7cd` (G-62).
+On 2026-12-13 the eight matching calls were built together in one program.
+Each of the other nine signatures was checked in a separate native build
+through the root API. These checks cover compilation and linking only.
+
+| Native support | Names and overloads |
+|---|---|
+| Matching C definitions (8) | `println`, `readInt`, `readString`, `intToString`, `longToString`, `doubleToString(Double)`, `random`, `currentTimeMillis` |
+| Missing C symbol, MSVC LNK2019 (8) | `stringToInt`, `stringToDouble`, `intToDouble`, `readDouble`, `readBoolean`, `doubleToInt`, `booleanToString`, `stringEquals` |
+| Incompatible C signature, MSVC C2197 (1) | `doubleToString(Double, String, Int): Unit` has no three-argument implementation. |
+
+Use `a == b` to compare strings. Calling `stringEquals(a, b)` directly passes
+type checking and generates C, but MSVC reports LNK2019 with the default runtime.
+The operators use a separate helper and preserve embedded NUL bytes.
 
 ## 13. Known Gaps
 
 The current implementation and tests leave several open items. Actionable
-entries are maintained in `docs/TODO.md`.
+entries are maintained in the [task list](TODO.md).
 
 Important known gaps:
 
@@ -584,7 +666,9 @@ Important known gaps:
   expression type is `Unit`;
 - mixed numeric comparison behavior is still a design decision;
 - global initializers cannot call user functions;
-- empty array initializer expressions still do not carry their own element
-  type outside declaration context.
+- initializer lists outside static array declarations are rejected with a
+  diagnostic; empty lists rely on their enclosing declaration's element type;
+- Unit-valued `when` expressions may pass analysis but are rejected by lowering
+  (G-98); only statement `when` has end-to-end support.
 
 

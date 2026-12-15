@@ -407,6 +407,26 @@ class LLTAGCompileExpectationsTest {
   }
 
   @Test
+  fun `sum field names with underscores are distinct across layout metadata and loads`() {
+    val tac = formattedTac(
+      """
+      type S = A(b_c: Int) | A_b(c: Int)
+      fun show(x: S) {
+          when (x) {
+              A(first) -> { println(intToString(first)) }
+              A_b(second) -> { println(intToString(second)) }
+          }
+      }
+      """.trimIndent(),
+    )
+    for ((variant, field) in listOf("A" to "v1_A_b_c", "A_b" to "v3_A_b_c")) {
+      assertTrue(tac.any { it.startsWith("FIELD") && "$field:Int" in it })
+      assertTrue(tac.any { it.startsWith("SUM_VARIANT_FIELD") && " $variant:S " in it && "$field:Int" in it })
+      assertTrue(tac.any { it.startsWith("LOAD_FIELD") && "$field:Int" in it })
+    }
+  }
+
+  @Test
   fun `sum types emit struct constructor and when tag TAC`() {
     val tac = formattedTac(
       """

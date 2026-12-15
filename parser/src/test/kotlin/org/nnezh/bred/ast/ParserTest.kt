@@ -921,6 +921,62 @@ class ParserTest {
     }
 
     @Test
+    fun `inference selects a function or its namesake variant by argument types`() {
+        val program = instantiate(parse("""
+            type Pick<T> = Take(value: T) | Skip
+            fun Take(x: Int): String { return "called" }
+            fun id<T>(x: T): T { return x }
+            fun main() {
+                val a: String = id(Take<Int>(2))
+                val b: Pick<String> = id(Take<String>("payload"))
+            }
+        """.trimIndent()))
+
+        val calls = program.functions.single { it.name == "main" }.body.statements
+            .filterIsInstance<ScalarVariableInitializationASTNode>()
+            .map { assertInstanceOf(FunctionCallExpressionASTNode::class.java, it.expression) }
+        assertEquals(listOf("id_String_String", "id_Pick_String_Pick_String"), calls.map { it.name })
+        calls.forEach { call ->
+            val inner = assertInstanceOf(FunctionCallExpressionASTNode::class.java, call.arguments.single())
+            assertEquals("Take", inner.name)
+            assertTrue(inner.typeArguments.isEmpty())
+        }
+    }
+
+    @Test
+    fun `implicit variant sees a specialization declared only in a later parameter`() {
+        val program = instantiate(parse("""
+            type Pick<T> = Take(value: T) | Skip
+            fun id<T>(x: T): T { return x }
+            fun main() { consume(id(Take(2))) }
+            fun consume(p: Pick<Int>) {}
+        """.trimIndent()))
+
+        assertTrue(program.functions.any { it.name == "id_Pick_Int_Pick_Int" })
+    }
+
+    @Test
+    fun `a generated function sees the global binding rather than the callers local`() {
+        val program = instantiate(parse("""
+            val g: Int = 2
+            fun id<T>(x: T): T { return x }
+            fun read<T>(unused: T): Int { return id(g) }
+            fun main() {
+                val g: String = "local"
+                val local: String = id(g)
+                val global: Int = read(g)
+            }
+        """.trimIndent()))
+
+        val names = program.functions.map { it.name }
+        assertTrue("id_Int_Int" in names, names.toString())
+        assertTrue("id_String_String" in names, names.toString())
+        val read = program.functions.single { it.name == "read_String_Int" }
+        val statement = assertInstanceOf(ReturnFunctionStatementAstNode::class.java, read.body.statements.first())
+        assertEquals("id_Int_Int", assertInstanceOf(FunctionCallExpressionASTNode::class.java, statement.expression).name)
+    }
+
+    @Test
     fun `template instantiator mangles instance and template functions`() {
         val root = parse(
             """

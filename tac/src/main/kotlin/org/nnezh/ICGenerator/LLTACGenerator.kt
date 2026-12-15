@@ -429,8 +429,12 @@ class LLTACGenerator(
     private fun TypeSign.arrayElementType(): TypeSign =
         if (isArray) elementTypeOrNull!! else this
 
-    private fun sumPayloadFieldName(variantName: String, fieldName: String): String =
-        "${variantName}_${fieldName}"
+    private fun sumPayloadFieldName(variantName: String, fieldName: String): String {
+        // A single separator is unambiguous. Otherwise encode the split so
+        // A(b_c) and A_b(c) have distinct names in every use of the layout.
+        val prefix = if ('_' in variantName || '_' in fieldName) "v${variantName.length}_" else ""
+        return "$prefix${variantName}_$fieldName"
+    }
 
     private data class SumBranchPattern(
         val variant: SumVariantDefinition,

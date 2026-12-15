@@ -66,6 +66,73 @@ class CTranspileTest {
     }
 
     @Test
+    fun `diamond dependencies emit a shared type once and preserve field order`() {
+        val outer = registry.declareUserType("Outer")
+        val left = registry.declareUserType("Left")
+        val right = registry.declareUserType("Right")
+        val leaf = registry.declareUserType("Leaf")
+        val other = registry.declareUserType("Other")
+        val tac = listOf(
+            LLTACElement.structDef(outer),
+            LLTACElement.field("right", right),
+            LLTACElement.field("left", left),
+            LLTACElement.endStructDef(),
+            LLTACElement.structDef(left),
+            LLTACElement.field("leaf", leaf),
+            LLTACElement.endStructDef(),
+            LLTACElement.structDef(other),
+            LLTACElement.field("code", int),
+            LLTACElement.endStructDef(),
+            LLTACElement.structDef(right),
+            LLTACElement.field("leaf", leaf),
+            LLTACElement.endStructDef(),
+            LLTACElement.structDef(leaf),
+            LLTACElement.field("n", int),
+            LLTACElement.endStructDef(),
+        )
+        val expected = listOf(
+            "typedef struct Leaf { int n; } Leaf;",
+            "typedef struct Right { Leaf leaf; } Right;",
+            "typedef struct Left { Leaf leaf; } Left;",
+            "typedef struct Outer { Right right; Left left; } Outer;",
+            "typedef struct Other { int code; } Other;",
+        )
+        val compiler = CTranspile()
+        assertEquals(expected, compiler.compile(tac))
+        assertEquals(expected, compiler.compile(tac))
+    }
+
+    @Test
+    fun `duplicate layouts fail instead of silently replacing a definition`() {
+        val item = registry.declareUserType("Item")
+        val error = assertThrows(CTranspileException::class.java) {
+            CTranspile().compile(listOf(
+                LLTACElement.structDef(item), LLTACElement.endStructDef(),
+                LLTACElement.structDef(item), LLTACElement.field("n", int), LLTACElement.endStructDef(),
+            ))
+        }
+        assertTrue(error.message.orEmpty().contains("Duplicate C struct definition: Item"))
+    }
+
+    @Test
+    fun `empty products use initialized private storage without changing nullary functions`() {
+        val empty = registry.declareUserType("Empty")
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.structDef(empty),
+            LLTACElement.endStructDef(),
+            LLTACElement.function("main", unit),
+            LLTACElement.call("Empty", "value", empty, 0, CallTargetKind.PRODUCT_CONSTRUCTOR),
+            LLTACElement.call("Empty", null, empty, 0, CallTargetKind.PRODUCT_CONSTRUCTOR),
+            LLTACElement.call("make", "other", empty, 0, CallTargetKind.FUNCTION),
+            LLTACElement.ret(),
+        ))
+        assertTrue("typedef struct Empty { unsigned char bred_empty; } Empty;" in lines)
+        assertTrue("value = (Empty){0};" in lines)
+        assertTrue("(Empty){0};" in lines)
+        assertTrue("other = make();" in lines)
+    }
+
+    @Test
     fun `unterminated struct metadata is rejected`() {
         val error = assertThrows(CTranspileException::class.java) {
             CTranspile().compile(listOf(LLTACElement.structDef(int), LLTACElement.field("field", int)))
@@ -208,6 +275,69 @@ class CTranspileTest {
             ),
             CTranspile().compile(tac),
         )
+    }
+
+    @Test
+    fun `each array alias gets one pointer declaration even after reassignment`() {
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.function("f", unit),
+            LLTACElement.getParam("xs", intArray),
+            LLTACElement.alloc("values", intArray, 2),
+            LLTACElement.assignVariable("a", intArray, "xs"),
+            LLTACElement.assignVariable("b", intArray, "a"),
+            LLTACElement.assignVariable("a", intArray, "values"),
+            LLTACElement.ret(),
+        ))
+        assertEquals(listOf("int* a;", "int* b;"), lines.filter { it.startsWith("int* ") })
+        assertTrue("int values[2];" in lines)
+        assertTrue("a = values;" in lines)
+    }
+
+    @Test
+    fun `empty arrays reserve storage without emitting element initializers`() {
+        val lines = CTranspile().compile(listOf(
+            LLTACElement.globalArray("empty", longArray, 0, emptyList()),
+            LLTACElement.function("main", unit),
+            LLTACElement.alloc("local", intArray, 0),
+            LLTACElement.ret(),
+        ))
+        assertTrue("long long empty[1];" in lines, lines.toString())
+        assertTrue("int local[1];" in lines, lines.toString())
+    }
+
+    @Test
+    fun `array size is checked before narrowing an ALLOC operand`() {
+        for (size in listOf(2147483648L, 4294967296L, -4294967296L)) {
+            val instruction = LLTACInstruction(
+                LLTACOperation.LLTAC_ALLOC, Operand.Variable("xs", intArray),
+                Operand.TypeConst(int), Operand.IntConst(size),
+            )
+            val error = assertThrows(CTranspileException::class.java) {
+                CTranspile().compile(listOf(LLTACElement.function("f", unit), instruction, LLTACElement.ret()))
+            }
+            assertTrue("Invalid ALLOC size: $size" in error.message.orEmpty())
+        }
+    }
+
+    @Test
+    fun `global initializers must fit the declared logical size`() {
+        for (size in listOf(0, 2)) {
+            val error = assertThrows(CTranspileException::class.java) {
+                CTranspile().compile(listOf(LLTACElement.globalArray("xs", intArray, size, listOf(Operand.IntConst(1)))))
+            }
+            assertTrue("Array xs has size $size" in error.message.orEmpty())
+        }
+    }
+
+    @Test
+    fun `invalid negative storage size is not treated as an empty array`() {
+        assertThrows(CTranspileException::class.java) {
+            CTranspile().compile(listOf(
+                LLTACElement.function("main", unit),
+                LLTACElement.alloc("bad", intArray, -1),
+                LLTACElement.ret(),
+            ))
+        }
     }
 
     @Test

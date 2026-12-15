@@ -1,3 +1,10 @@
+Исторический набросок строк, не актуальная спецификация и не готовый пример.
+Статус на 12.12.2026 (4c91c6b): String уже реализован в runtime.c; копирование,
+concat и шесть операторов сравнения поддерживают UTF-8-байты и встроенный NUL.
+Фрагменты ниже содержат служебную нумерацию и предлагаемые API, не все из них
+доступны в языке. Текущий контракт: docs/3ac_to_c_generation.md, раздел «Strings»;
+поддержанные extern-сигнатуры: common/src/main/kotlin/org/nnezh/bred/common/ExternalFunctionSpecs.kt.
+
 fun main() {
 (1)    val helloWord: String = "Hello " (create_string)
 (2)    val name: String = readString() // read_string

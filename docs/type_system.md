@@ -58,16 +58,16 @@ sealed interface TypeSign {
 - `isMutableProduct(type)`;
 - `sumDefinition(type)`;
 - `constructorsByName(name)`;
-- `externFunctionSignatures`.
+- `externFunctionSignatures`;
 - `builtInSignatures` as a compatibility alias.
 
 Primitive names are `Int`, `Long`, `Double`, `String`, `Boolean`, and `Unit`.
 
 User-defined product and sum type names are registered from `ProgramRoot.types`
 by `ProgramContextCollector`. Product fields, sum variants, constructors, and
-mutability metadata live in `ProgramGlobalContext` so semantic analysis,
-template instantiation, TAC, and the C backend use one shared view of the
-program's declared types.
+mutability metadata live in `ProgramGlobalContext`. The frontend rebuilds
+contexts between phases. The C backend receives the required layouts and call
+kinds through TAC and never receives `ProgramGlobalContext` directly.
 
 Generic parameters are scoped. `ProgramGlobalContext.genericScope(...)` creates
 generic `TypeSign` values for a function, typeclass, or method scope. Generic
@@ -132,7 +132,15 @@ the API exposes a more specific property.
 
 Static array size is not part of `Array<T>` equality. Size belongs to the
 declaration/storage layer and is carried by TAC instructions such as `ALLOC`
-and `globalArray`.
+and `LLTACGlobalStaticArray`.
+
+The native backend passes arrays as pointers, with no length parameter added.
+A local fixed-size array has automatic storage. An unsized local binding
+such as `val b: Array<Int> = a` shares the storage of `a`. A `var` binding
+can change which array it references. These rules do not change the type
+of either binding. See [return safety](semantic_analysis_draft.md#85-returning-arrays)
+for the lifetime check. Empty arrays retain size zero in TAC and reserve
+one unused slot in C. There is no implicit bounds check.
 
 ## 5. Product Types
 
@@ -144,11 +152,22 @@ type Box<T>(value: T)
 type mut Counter(value: Int)
 ```
 
-`ProgramContextCollector` registers all declared type names before resolving
-product fields. This allows product fields to refer to product types declared
-later in the file. Resolved product metadata is stored as
+`ProgramContextCollector` registers all type names before resolving fields.
+Product identity is nominal. Two products with different names remain distinct
+even if their fields match. `TypeRegistry.declareProductType` stores the fields
+separately and retains the type created during name registration. Earlier
+references, constructor parameters and cached array types continue to use
+that type. Concrete products need one field registration pass after the name
+pass, independent of how many later products a field refers to.
+
+The [C backend](3ac_to_c_generation.md#41-struct-definitions) orders definitions
+by their by-value dependencies. It rejects cycles and gives empty products
+one private byte. These choices do not add fields to the source type.
+
+Resolved product metadata is stored as
 `ProductTypeDefinition`, and product constructor metadata is stored as
-`ConstructorMeta(kind = PRODUCT)`.
+`ConstructorMeta(kind = PRODUCT)`. Function matching has precedence over
+constructor matching. The selected call's kind is recorded in `resolvedCalls`.
 
 Generic product declarations are treated as templates. A concrete use such as
 `Box<Int>(1)` is instantiated by `TemplateInstantiator`, which creates a
@@ -158,7 +177,16 @@ product names use the usual type mangling, for example `Box_Int` for
 
 Product fields use full `typeSign` syntax. `TypeRegistry.resolveResolved`
 preserves type arguments for resolved named user types, so `Box<Int>` and
-`Box<String>` remain distinct semantic types.
+`Box<String>` remain distinct semantic types. Specialization rewrites fields
+and sum payloads in concrete declarations too. For
+`type PersonBox(value: Box<Person>)` the generated field type is `Box_Person`.
+See the [product example](grammar.md#41-product-types).
+
+A finite argument such as `Box<Box<Int>>` is specialized from the inside out.
+Re-entering a template while expanding its fields fails with
+`Recursive type specialization` and the active path. This includes recursive
+definitions whose arguments grow on each step. Cycles among concrete layouts
+are checked separately by the C backend.
 
 `mut` is product-type mutability. Semantic analysis allows assignment through a
 field chain only when the final owner product type was declared with `mut`:
@@ -171,8 +199,9 @@ fun inc(counter: Counter): Unit {
 }
 ```
 
-The root variable binding may be `val`; binding mutability prevents rebinding a
-variable name, not writes to a mutable product's fields.
+A `val` binding permits writes to fields of a mutable product. In native code,
+products are passed by value, so `inc` above modifies only its parameter copy.
+To observe an updated value at the caller, return it from the function.
 
 TAC emits product layouts as `STRUCT_DEF` / `FIELD` metadata. The C backend
 renders products as by-value C structs and product constructor calls as compound
@@ -210,8 +239,10 @@ The active `when` support is statement-oriented:
 - the semantic type of `when` is `Unit`.
 
 TAC lowers sum declarations to by-value tagged structs. The generated struct
-has a `tag: Int` field plus flattened payload fields named
-`<Variant>_<field>`, for example `Just_value0`. TAC emits `SUM_VARIANT` and
+has a `tag: Int` field plus flattened payload fields such as `Just_value0`.
+When either component contains an underscore, a variant-length prefix
+distinguishes names such as `v1_A_b_c` and `v3_A_b_c`.
+TAC emits `SUM_VARIANT` and
 `SUM_VARIANT_FIELD` metadata so the C backend can render variant constructor
 calls as designated compound literals such as:
 
@@ -243,6 +274,9 @@ Semantic analysis and template instantiation use these resolved signatures from
 the same context. This avoids separate extern registries drifting apart.
 Runtime string conversion externs include `intToString(Int): String`,
 `longToString(Long): String`, and `doubleToString(Double): String`.
+The default runtime implements only part of the declared extern interface.
+See the [signature inventory](semantic_analysis_draft.md#12-standard-library-and-extern-functions)
+for the exact set, including the missing `stringEquals` symbol.
 
 ## 8. Template Instantiation
 
@@ -257,9 +291,34 @@ structurally matching parameter types against argument types:
 - product field chains can contribute inference through their resolved field
   type.
 
-Inferred concrete types are normalized through `ProgramGlobalContext` before
-comparison. This keeps parser-level references and context-owned types from
-being treated as conflicting types when they render the same way.
+Inference uses the same specialization for a field, a local, a declared
+function result and an explicit constructor. For example, given `p.a: Box<Int>`
+and `get(): Box<Int>`, both `same(p.a, get())` and `same(p.a, Box<Int>(2))`
+bind `T` to `Box_Int` in `same<T>(x: T, y: T)`. A `Box<String>` argument
+still conflicts with `Box<Int>`. The compiler also specializes constructor
+parameter types when matching a call nested inside a generic argument.
+
+Both ordinary and specialized function bodies can use typed globals during
+inference. With `val g: Int = 2`, `same(p.a, Box<Int>(g))` binds the same
+`T` as the literal above. Global `Int[n]` and `Array<Int>[n]` declarations
+both provide `Array<Int>`. Parameters and locals shadow globals. A generated
+function cannot see the caller's local variables.
+
+A product call such as `Box<Int>(g)` is rewritten to `Box_Int(g)`. A sum
+variant such as `Take<Int>(2)` keeps the name `Take`. In the latter case,
+inference checks the name and all positional argument types against declared
+and external functions, following the [call resolution rules](semantic_analysis_draft.md#62-calls).
+Given `type Pick<T> = Take(value: T) | Skip`, a function `Take(Int): Int`
+makes `same(Take<Int>(2), 2)` specialize for `Int`. If the only function
+is `Take(String): String`, the same `Take<Int>(2)` constructs a `Pick_Int`.
+
+Before rewriting any function body, the instantiator specializes the parameter
+and return types of all non-generic functions. This registers the constructors
+needed for implicit calls. With the `Take(String)` function above and
+`get(): Pick<Int>`, both `same(Take(2), get())` and `same(get(), Take(2))`
+infer `Pick_Int` even if `get` is declared after the caller. A parameter
+of type `Pick<Int>` also registers the specialization. This pass only visits
+signatures. An implicit call still needs a unique matching constructor.
 
 Generated function names use `TypeSign.toManglePart()`. For example:
 
@@ -272,12 +331,13 @@ findIndex(Array<Int>, Int): Int -> findIndex_Array_Int_Int_Int
 TAC operands and instructions use `TypeSign`; the old `base.Type` model is no
 longer part of the active compiler.
 
-`LLTACGenerator` receives the semantic expression type table and the active
-`ProgramGlobalContext`. It emits:
+`LLTACGenerator` receives `expressionTypes`, `resolvedSymbols`, `resolvedCalls`,
+and the active `ProgramGlobalContext` for the same final AST. It emits:
 
 - scalar values with their resolved primitive or named `TypeSign`;
 - array variables as `Array<T>`;
 - array storage sizes in `ALLOC` and `LLTACGlobalStaticArray`, not in the type;
+- primitive global constants as `LLTACGlobalScalar`;
 - product and sum layouts as struct metadata;
 - sum variant metadata used by the C backend to render constructors.
 
@@ -305,8 +365,11 @@ Coverage exists at these layers:
 
 - parser/context tests check `TypeRef`, `ProgramTypeResolver`, scoped generics,
   user-defined product/sum types, and built-in signature resolution;
-- parser/template tests check generic inference from `Array<T>`, scalar `T`,
-  product fields, and generic product/sum constructors;
+- [parser tests](../parser/src/test/kotlin/org/nnezh/bred/ast/ParserTest.kt)
+  check inference from arrays, fields and constructors, global scope and
+  implicit variants introduced by later function signatures;
+- [native equality tests](../src/test/kotlin/org/nnezh/root/EqualityExecutionTest.kt)
+  check function precedence, both argument orders and observable side effects;
 - analyzer tests check resolved global primitive types and template-generated
   code, product field mutability, sum constructors, and sum `when`
   exhaustiveness/payload binding;
@@ -316,4 +379,5 @@ Coverage exists at these layers:
   `when` tag/payload lowering;
 - C backend tests check primitive rendering including `Long -> long long` and
   sum constructor compound literals;
-- root tests compile `examples/3ac.bred` through the active front end.
+- root integration tests compile [the radar fixture](../test-fixtures/deploymentHealthRadar.bred)
+  with stdlib. The [interactive demo](../examples/3ac.bred) is a separate CLI input.

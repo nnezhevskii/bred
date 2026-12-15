@@ -14,6 +14,108 @@ import kotlin.io.path.writeText
 
 class BredCompilationFactoryTest {
     @Test
+    fun `inference still rejects different specializations of the same product`(@TempDir dir: Path) {
+        val source = dir.resolve("different-boxes.bred")
+        source.writeText("""
+            type Box<T>(v: T)
+            type P(a: Box<Int>)
+            fun same<T>(x: T, y: T): Boolean { return x == y }
+            fun get(): Box<String> { return Box<String>("two") }
+            fun main() {
+                val p: P = P(Box<Int>(2))
+                if (same(p.a, get())) { printInt(1) }
+            }
+        """.trimIndent())
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any { "Conflicting concrete types for T: Box_Int and Box_String" in it }, errors.toString())
+            },
+            ifRight = { error("Expected distinct product specializations") },
+        )
+    }
+
+    @Test
+    fun `Unit fields fail before native compilation even without equality`(@TempDir dir: Path) {
+        val source = dir.resolve("unit-field.bred")
+        val boxed = "type Box<T>(v: T) type Holder(p: Box<Unit>)"
+        for ((types, field) in listOf(
+            boxed to "Box_Unit.v",
+            "$boxed fun same(x: Holder, y: Holder): Boolean { return x == y }" to "Box_Unit.v",
+            "type Direct(value: Unit)" to "Direct.value",
+            "type S = No | Yes(value: Unit)" to "S.Yes_value",
+        )) {
+            source.writeText("$types fun main() {}")
+            BredToCCompilerFactory().create().compile(source).fold(
+                ifLeft = { errors ->
+                    assertTrue(errors.any { "Unit cannot be stored in by-value field $field" in it }, errors.toString())
+                },
+                ifRight = { error("Expected a storage diagnostic for $field") },
+            )
+        }
+    }
+
+    @Test
+    fun `recursive type specialization returns a diagnostic before TAC`(@TempDir dir: Path) {
+        val source = dir.resolve("recursive.bred")
+        for ((types, path) in listOf(
+            "type Node<T>(next: Node<T>)" to "Node_Int -> Node_Int",
+            "type Node<T> = Nil | More(next: Node<T>)" to "Node_Int -> Node_Int",
+            "type Node<T>(next: Link<T>) type Link<T>(node: Node<T>)" to "Node_Int -> Link_Int -> Node_Int",
+            "type Node<T>(next: Node<Array<T>>)" to "Node_Int -> Node_Array_Int",
+        )) {
+            source.writeText("$types fun visit(x: Node<Int>) {} fun main() {}")
+            BredToCCompilerFactory().create().compile(source).fold(
+                ifLeft = { errors ->
+                    assertTrue(errors.any { "Recursive type specialization: $path" in it }, errors.toString())
+                },
+                ifRight = { error("Expected a recursion diagnostic for $types") },
+            )
+        }
+    }
+
+    @Test
+    fun `an unspecialized field type cannot produce an incomplete C definition`(@TempDir dir: Path) {
+        val source = dir.resolve("missing-layout.bred")
+        source.writeText("type Box<T>(x: T) type Holder(b: Box) fun main() {}")
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors -> assertTrue(errors.any { "Holder.b -> Box" in it }, errors.toString()) },
+            ifRight = { error("Expected a missing field layout diagnostic") },
+        )
+    }
+
+    @Test
+    fun `recursive by-value layouts report their cycle before native compilation`(@TempDir dir: Path) {
+        val source = dir.resolve("cycle.bred")
+        val cases = listOf(
+            "type Node(next: Node)" to "Node -> Node",
+            "type Root(a: A) type A(b: B) type B(a: A)" to "A -> B -> A",
+            "type Link = Done | Next(node: Link)" to "Link -> Link",
+            "type A(b: B) type B = Done | More(a: A)" to "A -> B -> A",
+        )
+        for ((types, cycle) in cases) {
+            source.writeText("$types fun main() {}")
+            BredToCCompilerFactory().create().compile(source).fold(
+                ifLeft = { errors ->
+                    assertTrue(errors.any { "Cyclic by-value layout: $cycle" in it }, errors.toString())
+                },
+                ifRight = { error("Expected a layout diagnostic for $types") },
+            )
+        }
+    }
+
+    @Test
+    fun `returning a local array fails before emitting C`(@TempDir dir: Path) {
+        val source = dir.resolve("local-array.bred")
+        source.writeText("fun f(): Array<Int> { val a: Int[2] = [1,2] return a } fun main() {}")
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any { "UNSAFE_ARRAY_RETURN" in it && "return 'a'" in it }, errors.toString())
+            },
+            ifRight = { error("Expected an array lifetime diagnostic") },
+        )
+    }
+
+    @Test
     fun `unsupported main signature is rejected before native compilation`(@TempDir dir: Path) {
         for (program in listOf("fun main(user: Int) {}", "fun main(): String { return \"bad\" }")) {
             val source = dir.resolve("invalid-main.bred").also { it.writeText(program) }

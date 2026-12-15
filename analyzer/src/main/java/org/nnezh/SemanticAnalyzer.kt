@@ -330,10 +330,17 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                                     ArrayIndexType(node.name, scope.get(node.index))
                                 )
                             ).left()
+                        } else if (variable.knownEmpty) {
+                            listOf(
+                                TypeSemanticError(
+                                    node,
+                                    SemanticErrorType.EMPTY_ARRAY_ACCESS,
+                                    ControlFlow("array '${node.name}' has size zero and cannot be indexed.")
+                                )
+                            ).left()
                         } else {
-                            val s = scope.findVariable(node.name)!!.first
-                            scope.put(node, s.type.elementTypeOrNull!!)
-                            scope.bindSymbol(node, s.id)
+                            scope.put(node, variable.type.elementTypeOrNull!!)
+                            scope.bindSymbol(node, variable.id)
                             warnings.right()
                         }
 
@@ -556,6 +563,17 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                         )
                     ).left()
                 }
+                // A nested slot may belong to a caller. The outer array's
+                // lifetime tells us nothing about the array stored in it.
+                if (node.lValue is ArrayElementAccessASTNode && rValueType.isArray) {
+                    return listOf(
+                        TypeSemanticError(
+                            node,
+                            SemanticErrorType.UNSAFE_ARRAY_STORE,
+                            ControlFlow("cannot store an array reference in '${node.lValue.renderExpression()}': the reference may escape.")
+                        )
+                    ).left()
+                }
                 return warnings.right()
             }
 
@@ -751,6 +769,16 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     ).left()
                 }
 
+                if (actualReturnType.isArray && expression != null && !scope.canReturnArray(expression)) {
+                    return listOf(
+                        TypeSemanticError(
+                            node,
+                            SemanticErrorType.UNSAFE_ARRAY_RETURN,
+                            ControlFlow("cannot return '${expression.renderExpression()}': array storage may be local to this function.")
+                        )
+                    ).left()
+                }
+
                 return warnings.right()
             }
 
@@ -788,6 +816,8 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
         val type: TypeSign,
         val isMutable: Boolean,
         val declaration: ASTNode,
+        val arrayOutlivesCall: Boolean,
+        val knownEmpty: Boolean,
     )
 
     private data class FunctionBinding(
@@ -874,6 +904,16 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
         }
 
         fun get(expression: ExpressionASTNode): TypeSign? = expressionTypeTable[expression]
+
+        // A callee can pass through any of its array arguments. Without a per-function
+        // summary we must check all of them before letting the result escape.
+        fun canReturnArray(expression: ExpressionASTNode): Boolean = when (expression) {
+            is VariableExpressionASTNode -> findVariable(expression.token.lexeme)?.first?.arrayOutlivesCall == true
+            is FunctionCallExpressionASTNode -> expression.arguments.all { arg ->
+                get(arg)?.isArray == false || canReturnArray(arg)
+            }
+            else -> false
+        }
 
         fun findVariable(variable: String): Pair<VariableBinding, Int>? {
             val local = variables[variable]
@@ -1308,7 +1348,23 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             }
             warnings.add(SemanticError.SemanticWarning(node, SemanticErrorType.VARIABLE_OVERSHADOW))
         }
-        scope.putVariable(name, VariableBinding(id, type, isMutable, node))
+        // Capture the source binding before any later shadowing. A var can be
+        // rebound to local storage, so its initializer alone is insufficient.
+        val arrayOutlivesCall = type.isArray && when (node) {
+            is FunctionArgument, is DeclareGlobalVariableASTNode -> true
+            is ScalarVariableInitializationASTNode -> !isMutable && scope.canReturnArray(node.expression)
+            else -> false
+        }
+        val knownEmpty = type.isArray && when (node) {
+            is ArrayDeclarationASTNode -> node.size == 0
+            is DeclareGlobalVariableASTNode -> node.size == 0
+            is ScalarVariableInitializationASTNode -> {
+                val source = node.expression as? VariableExpressionASTNode
+                source != null && !isMutable && scope.findVariable(source.token.lexeme)?.first?.knownEmpty == true
+            }
+            else -> false
+        }
+        scope.putVariable(name, VariableBinding(id, type, isMutable, node, arrayOutlivesCall, knownEmpty))
         scope.bindSymbol(node, id) // Запоминаем ID самого объявления для 3АК!
         return Unit.right()
     }

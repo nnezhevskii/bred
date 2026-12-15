@@ -64,12 +64,8 @@ class ProgramContextCollector(
             .filterIsInstance<DeclareProductTypeASTNode>()
             .filter { it.genericParams.isEmpty() }
 
-        repeat(2) {
-            concreteProducts.filter { canDeclareProductType(it) }.forEach { type ->
-                context.declareProductType(type.name, type.fields, type.isMutable)
-            }
-        }
         concreteProducts.filter { canDeclareProductType(it) }.forEach { type ->
+            context.declareProductType(type.name, type.fields, type.isMutable)
             context.addProductTypeConstructor(type.name)
         }
 

@@ -44,7 +44,6 @@ import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.bred.common.toTypeRef
-import org.nnezh.bred.context.BuiltInFunctionMeta
 import org.nnezh.bred.context.DeclaredFunctionMeta
 import org.nnezh.bred.context.InstanceMeta
 import org.nnezh.bred.context.ProgramGlobalContext
@@ -59,9 +58,12 @@ class TemplateInstantiator(
     private lateinit var templateTypes: Map<String, DeclareTypeASTNode>
     private lateinit var templateVariantOwners: Map<String, DeclareSumTypeASTNode>
     private lateinit var typeClassMethods: Map<String, List<TypeClassMethodOwner>>
+    private lateinit var globalScope: Scope
+    private val externsByName by lazy { context.externFunctionSignatures.groupBy { it.name } }
 
     private val generatedTemplates: MutableMap<TemplateInstanceKey, FunctionDeclAstNode> = mutableMapOf()
     private val generatedTypes: MutableMap<TypeInstanceKey, DeclareTypeASTNode> = mutableMapOf()
+    private val activeTypes = linkedMapOf<String, String>()
     private val templatesInProgress: MutableSet<TemplateInstanceKey> = mutableSetOf()
     private val signaturesByName: MutableMap<String, FunctionSignature> = mutableMapOf()
 
@@ -97,11 +99,21 @@ class TemplateInstantiator(
 
         val concreteTypes = root.types
             .filter { it.genericParams.isEmpty() }
-            .map { cloneSubtree(it) }
+            .map { instantiateTypeDeclaration(it, it.name, emptyMap()) }
 
-        val concreteFunctions = root.functions
+        globalScope = Scope()
+        for (global in root.globalVariables) {
+            val type = replaceType(global.type ?: continue, emptyMap())
+            val binding = if (global.size != null && !type.isArray) context.arrayOf(type) else type
+            globalScope.bind(global.name, binding)
+        }
+
+        // Specializing a signature registers its constructors. Finish every
+        // signature before inferring implicit variant calls in any body.
+        val declarations = root.functions
             .filter { it.genericParams.isEmpty() }
-            .map { function -> transformConcreteFunction(cloneSubtree(function)) }
+            .map { function -> specializeSignature(cloneSubtree(function)) }
+        val concreteFunctions = declarations.map(::transformConcreteBody)
 
         val allFunctions = mutableListOf<FunctionDeclAstNode>()
         (concreteFunctions + instanceFunctions).forEach { addFunctionOrAbort(allFunctions, it) }
@@ -116,18 +128,16 @@ class TemplateInstantiator(
         )
     }
 
-    private fun transformConcreteFunction(function: FunctionDeclAstNode): FunctionDeclAstNode {
-        val scope = Scope()
-        val rewriteContext = TemplateRewriteContext.empty()
-        val arguments = function.arguments.map { it.replaceTypes(rewriteContext.typeMapping) }
-        val result = replaceType(function.result, rewriteContext.typeMapping)
-        arguments.forEach { scope.bind(it.name, it.scopeType()) }
-
-        return function.copy(
-            arguments = arguments,
-            result = result,
-            body = transformBlock(function.body, scope, rewriteContext),
+    private fun specializeSignature(function: FunctionDeclAstNode): FunctionDeclAstNode =
+        function.copy(
+            arguments = function.arguments.map { it.replaceTypes(emptyMap()) },
+            result = replaceType(function.result, emptyMap()),
         )
+
+    private fun transformConcreteBody(function: FunctionDeclAstNode): FunctionDeclAstNode {
+        val scope = Scope(globalScope)
+        function.arguments.forEach { scope.bind(it.name, it.scopeType()) }
+        return function.copy(body = transformBlock(function.body, scope, TemplateRewriteContext.empty()))
     }
 
     private fun generateTemplateFunction(
@@ -153,7 +163,7 @@ class TemplateInstantiator(
         }
 
         templatesInProgress.add(key)
-        val scope = Scope()
+        val scope = Scope(globalScope)
         replacedArguments.forEach { scope.bind(it.name, it.scopeType()) }
         val rewriteContext = TemplateRewriteContext.from(template.genericParams, mapping)
         val body = transformBlock(template.body, scope, rewriteContext)
@@ -288,21 +298,9 @@ class TemplateInstantiator(
             return FunctionCallExpressionASTNode(generated.name, transformedArguments)
         }
 
-        templateTypes[expression.name]?.let { template ->
-            if (transformedTypeArguments.isNotEmpty()) {
-                val type = instantiateTemplateType(template, transformedTypeArguments)
-                return FunctionCallExpressionASTNode(type.name, transformedArguments)
-            }
-        }
-
-        templateVariantOwners[expression.name]?.let { owner ->
-            if (transformedTypeArguments.isNotEmpty()) {
-                instantiateTemplateType(owner, transformedTypeArguments)
-                return FunctionCallExpressionASTNode(
-                    name = expression.name,
-                    arguments = transformedArguments
-                )
-            }
+        specializedConstructorType(expression.name, transformedTypeArguments)?.let { type ->
+            val name = if (expression.name in templateTypes) type.name else expression.name
+            return FunctionCallExpressionASTNode(name, transformedArguments)
         }
 
         if (expression.name in typeClassMethods) {
@@ -324,6 +322,12 @@ class TemplateInstantiator(
             arguments = transformedArguments,
             typeArguments = transformedTypeArguments,
         )
+    }
+
+    private fun specializedConstructorType(name: String, typeArguments: List<TypeSign>): TypeSign? {
+        if (typeArguments.isEmpty()) return null
+        val template = templateTypes[name] ?: templateVariantOwners[name] ?: return null
+        return instantiateTemplateType(template, typeArguments)
     }
 
     private fun resolveTypeClassMethod(
@@ -388,24 +392,38 @@ class TemplateInstantiator(
                     val mapping = inferGenericMapping(template, argumentTypes)
                     return replaceType(template.result, mapping)
                 }
-                resolveTypeClassMethod(expression.name, argumentTypes.firstOrNull(), rewriteContext)?.let { return it.result }
-                when (val meta = context.functions[expression.name]) {
-                    is DeclaredFunctionMeta -> meta.astNode.result
-                    is BuiltInFunctionMeta -> context.externFunctionSignatures
-                        .firstOrNull { it.name == meta.name && it.args == argumentTypes }
-                        ?.resultType
-                        ?: context.unitType
-                    null -> context.constructorsByName(expression.name)
-                        .singleOrNull { it.arguments == argumentTypes }
-                        ?.resultType
-                        ?: fail("Cannot infer return type for function ${expression.name}")
-                //
+                val typeArguments = expression.typeArguments.map { replaceType(it, rewriteContext.typeMapping) }
+                val owner = specializedConstructorType(expression.name, typeArguments)
+                // Products are renamed during rewriting. Variants keep their name,
+                // so the analyzer will still try an exact function signature first.
+                if (owner != null && expression.name in templateTypes) return owner
+                if (owner == null) {
+                    resolveTypeClassMethod(expression.name, argumentTypes.firstOrNull(), rewriteContext)?.let {
+                        return replaceType(it.result, emptyMap())
+                    }
                 }
+                matchingFunctionResult(expression.name, argumentTypes)
+                    ?: owner
+                    ?: context.constructorsByName(expression.name)
+                        .singleOrNull { constructor ->
+                            constructor.arguments.map { replaceType(it, emptyMap()) } == argumentTypes
+                        }
+                        ?.resultType
+                    ?: fail("Cannot infer return type for function ${expression.name}")
             }
 
             is FieldAccessChainExpressionASTNode -> inferFieldAccessType(expression, scope)
             is WhenExpressionASTNode -> context.unitType
         }
+
+    private fun matchingFunctionResult(name: String, argumentTypes: List<TypeSign>): TypeSign? {
+        val function = (context.functions[name] as? DeclaredFunctionMeta)?.astNode
+        if (function != null && function.arguments.size == argumentTypes.size) {
+            val parameters = function.arguments.map { it.replaceTypes(emptyMap()).scopeType() }
+            if (parameters == argumentTypes) return replaceType(function.result, emptyMap())
+        }
+        return externsByName[name]?.firstOrNull { it.args == argumentTypes }?.resultType
+    }
 
     private fun inferGenericMapping(
         template: FunctionDeclAstNode,
@@ -521,7 +539,19 @@ class TemplateInstantiator(
             generic.name to concreteType
         }
 
-        val generated = instantiateTypeDeclaration(template, typeName, mapping)
+        // Arguments are specialized before we enter this scope, so Box<Box<Int>>
+        // is finite. Re-entering a template through its fields is recursive even
+        // if each step changes the arguments, as in Node<T> -> Node<Array<T>>.
+        if (template.name in activeTypes) {
+            val path = activeTypes.values + typeName
+            fail("Recursive type specialization: ${path.joinToString(" -> ")}")
+        }
+        activeTypes[template.name] = typeName
+        val generated = try {
+            instantiateTypeDeclaration(template, typeName, mapping)
+        } finally {
+            activeTypes.remove(template.name)
+        }
         generatedTypes[key] = generated
         registerGeneratedType(generated)
         return context.resolveOrThrow(TypeRef(typeName))
@@ -562,7 +592,9 @@ class TemplateInstantiator(
     ): SumTypeVariantASTNode =
         SumTypeVariantASTNode(
             name = variant.name,
-            typeArguments = emptyList(),
+            typeArguments = if (variant.fields.isEmpty() || mapping.isEmpty()) {
+                variant.typeArguments.map { replaceType(it, mapping) }
+            } else emptyList(),
             fields = variant.fields.map { instantiateSumTypeVariantField(it, mapping) },
         )
 
@@ -599,7 +631,7 @@ class TemplateInstantiator(
         while (true) {
             val fields = context.productFields(currentType)
                 ?: fail("Cannot access field ${current.root} on non-product type ${currentType.render()}")
-            val fieldType = fields[current.root]
+            val fieldType = fields[current.root]?.let { replaceType(it, emptyMap()) }
                 ?: fail("Unknown field ${current.root} on type ${currentType.render()}")
             if (current.next == null) {
                 return fieldType

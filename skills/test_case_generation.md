@@ -55,11 +55,11 @@ Add tests for bugs or inconsistencies found during review.
 
 ## Integration tests
 
-When needed, test the full pipeline:
-source code string or `.bred` file
-→ lexer
-→ parser / AST builder
-→ AST assertions.
+Use a parser test for syntax and AST shape. For a change that spans stages,
+exercise the [root compiler](../src/main/kotlin/org/nnezh/BredCompilationFactory.kt)
+through C generation. The [native test helper](../src/test/kotlin/org/nnezh/root/NativeProgramTestSupport.kt)
+also checks output and exit status using MSVC. Put root integration tests under
+`src/test/kotlin/org/nnezh/root` so Gradle discovers them.
 
 Rules:
 
@@ -71,7 +71,13 @@ Rules:
 * Keep tests readable even if they are detailed.
 * If current implementation fails a correct test, do not change the expectation. Report the mismatch.
 
-**Array tests:** see `TypeCheckerTest` region **Arrays**, `VariableScopeAnalyzerTest` region **Arrays**, and parser tests in `ImmutableInitializationParserTest`, `AssignParserTest`, `FunctionParserTest`, `AbstractSyntaxTreeExpressionParserTest` as reference style for new language features.
+**Array tests** in the active Gradle source sets include
+[RootParserMigrationTest](../parser/src/test/kotlin/org/nnezh/bred/ast/RootParserMigrationTest.kt),
+[RootSemanticMigrationTest](../analyzer/src/test/kotlin/org/nnezh/RootSemanticMigrationTest.kt),
+[SemanticRegressionTest](../analyzer/src/test/kotlin/org/nnezh/SemanticRegressionTest.kt)
+and [ArrayExecutionTest](../src/test/kotlin/org/nnezh/root/ArrayExecutionTest.kt).
+The older `src/test/kotlin/org/nnezh/ast` and `semantic` directories are excluded
+by the root [Gradle test filter](../build.gradle.kts).
 
 Before writing tests:
 

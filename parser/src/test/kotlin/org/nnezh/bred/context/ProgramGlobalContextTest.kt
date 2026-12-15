@@ -17,6 +17,35 @@ import org.nnezh.lexer.Lexer
 
 class ProgramGlobalContextTest {
     @Test
+    fun `defining fields keeps references and cached array types from the name pass`() {
+        val context = ProgramGlobalContext()
+        val item = context.addType("Item", isPrimitive = false)
+        val before = context.arrayOf(item)
+        val defined = context.declareProductType("Item", mapOf("n" to context.intType))
+
+        assertSame(item, defined)
+        assertSame(before, context.arrayOf(defined))
+        assertEquals(context.intType, context.productFields(item)?.get("n"))
+        val other = context.declareProductType("Other", mapOf("n" to context.intType))
+        assertFalse(item == other)
+    }
+
+    @Test
+    fun `long forward chains have consistent field and constructor types`() {
+        val source = (1..32).joinToString(" ") { i ->
+            val field = if (i == 32) "Int" else "T${i + 1}"
+            "type T$i(n: $field)"
+        }
+        val context = resolvedContext(source)
+        for (i in 1..32) {
+            val owner = context.findType("T$i")!!
+            val field = if (i == 32) context.intType else context.findType("T${i + 1}")!!
+            assertEquals(field, context.productFields(owner)?.get("n"))
+            assertEquals(listOf(field), context.constructorsByName("T$i").single().arguments)
+        }
+    }
+
+    @Test
     fun `context initializes primitive and unit types`() {
         val context = ProgramGlobalContext()
 

@@ -31,17 +31,17 @@ The project also contains:
 TODO maintenance rules:
 
 * Preserve the G-ID numbering format already used in `docs/TODO.md`.
-* Continue numbering globally. Do not restart numbering.
-* Remove obsolete TODO items (move to **Resolved / obsolete** section when closing).
+* Use the next available G-ID recorded in `docs/TODO.md` and increment it when adding a task. Never reuse an ID.
+* Keep only open tasks. Remove closed or obsolete rows and their detailed cards. Update references to describe current behavior or link to a guide. Git retains prior versions.
 * Update existing TODO items instead of duplicating them.
 * Keep TODO items specific and actionable.
 
-TODO sections in `docs/TODO.md`:
+Use these priority sections in `docs/TODO.md` when they have open items.
 
-* **Later — semantic analysis & typechecker** — blocking semantic work
-* **Later — language expansion** — non-blocking language features
-* **Nice to have** — optional cleanup and docs
-* **Resolved / obsolete** — closed items kept for reference
+* **P0 · Риск потери файлов** — file loss and overwrite risks
+* **P1 · Неверный результат, зависание или сбой сборки** — correctness and execution failures
+* **P2 · Ограничения компилятора, диагностика и надёжность проверок** — compiler contracts and diagnostics
+* **P3 · Расширения языка, документация и поддержка кода** — extensions and maintenance
 
 When adding a TODO, include:
 
