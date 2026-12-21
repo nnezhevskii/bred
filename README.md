@@ -218,6 +218,9 @@ Known gaps and follow-ups: [`docs/TODO.md`](docs/TODO.md).
 
 ## Documentation
 
+See the [development roadmap](docs/ROADMAP.md) for the next compiler fixes,
+their acceptance tests and the proposed first language extension.
+
 The [documentation index](docs/README.md) links to the compiler guides,
 [compatibility notes](docs/README.md#совместимость) and project rules.
 For language questions, start with the [grammar](docs/grammar.md) and
@@ -229,7 +232,7 @@ and the [C backend](docs/3ac_to_c_generation.md) from TAC to generated code.
 
 ## Examples
 
-Checked on 2026-12-15 with the root compiler and MSVC at `9fec7cd`.
+Checked on 2026-12-15 with the root compiler and MSVC at `8ba24ae`.
 All five programs that built exited with code 0. The two interactive examples
 received `42` on standard input.
 

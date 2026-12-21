@@ -585,6 +585,13 @@ Template and typeclass method rewriting happens in
 This component:
 
 - collects generic functions as templates;
+- checks for duplicate typeclasses, instances, and methods before indexing them;
+- recursively checks type argument counts in instance targets and in method
+  parameters and results. A typeclass without instances is checked directly
+  in its generic scope. For implemented contracts the check runs after
+  substitution so the diagnostic identifies the concrete instance;
+- requires exactly the declared methods, each with a non-generic signature
+  matching the contract after substitution of the instance target;
 - collects typeclass method names;
 - clones instance methods using mangled names;
 - instantiates generic function calls by structurally matching parameter types
@@ -601,8 +608,8 @@ This component:
 - returns `ASTError` on missing constrained instances, missing instance
   methods, or generated name collisions.
 
-Because this is outside the current analyzer traversal, semantic validation of
-raw typeclass and instance declarations remains incomplete.
+These checks run after initial type resolution and before the instantiator
+removes the original typeclass and instance declarations.
 
 ## 12. Standard Library and Extern Functions
 
@@ -639,7 +646,7 @@ loads [stdlib.bred](../stdlib.bred), which declares `Maybe<T>`, `printInt`,
 `printLong` and `printDouble`. The standalone TAC API only supplies externs.
 
 The following inventory compares [ExternalFunctionSpecs](../common/src/main/kotlin/org/nnezh/bred/common/ExternalFunctionSpecs.kt)
-with the definitions in [runtime.c](../runtime.c) at `9fec7cd` (G-62).
+with the definitions in [runtime.c](../runtime.c) at `8ba24ae` (G-62).
 On 2026-12-13 the eight matching calls were built together in one program.
 Each of the other nine signatures was checked in a separate native build
 through the root API. These checks cover compilation and linking only.
@@ -661,7 +668,7 @@ entries are maintained in the [task list](TODO.md).
 
 Important known gaps:
 
-- semantic validation for typeclasses and instances is incomplete;
+- typeclass calls inside instance method bodies may fail to resolve (G-68);
 - value-producing `when` expressions are not implemented; the current
   expression type is `Unit`;
 - mixed numeric comparison behavior is still a design decision;

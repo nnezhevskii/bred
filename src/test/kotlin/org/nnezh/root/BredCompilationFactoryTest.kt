@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import org.nnezh.BredToCCompilerFactory
 import org.nnezh.CCompilerInvocationResult
 import org.nnezh.CExecutableBuilder
@@ -13,6 +15,92 @@ import java.nio.file.Path
 import kotlin.io.path.writeText
 
 class BredCompilationFactoryTest {
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "fun f(v: Array<Int<Long>>): T",
+        "fun f(v: T): Box",
+        "fun f(v: T): Box<T, T>",
+    ])
+    fun `typeclass signatures are checked without instances`(signature: String, @TempDir dir: Path) {
+        val source = dir.resolve("contract.bred")
+        source.writeText("""
+            type Box<T>(x: T)
+            typeclass C<T> { $signature }
+            fun main() {}
+        """.trimIndent())
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any { "Invalid typeclass signature C.f" in it }, errors.toString())
+            },
+            ifRight = { error("Accepted $signature without an instance") },
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = [
+        "fun f(v: Int<Long>): Int",
+        "fun f(v: Array<Int<Long>>): Int",
+        "fun f(v: Int): Int<Long>",
+    ])
+    fun `matching instance signatures must use valid types`(signature: String, @TempDir dir: Path) {
+        val source = dir.resolve("signature.bred")
+        source.writeText("""
+            typeclass C<T> { $signature }
+            instance C<Int> { $signature { return 1 } }
+            fun main() {}
+        """.trimIndent())
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any {
+                    "Invalid instance signature C<Int>.f" in it && "Int expects 0 type arguments, got 1" in it
+                }, errors.toString())
+            },
+            ifRight = { error("Accepted $signature") },
+        )
+    }
+
+    @Test
+    fun `invalid instance targets fail even if method signatures agree`(@TempDir dir: Path) {
+        val source = dir.resolve("invalid-target.bred")
+        for ((declarations, target) in listOf(
+            """
+                typeclass C<T> { fun f(x: T): Int }
+                instance C<Int<Long>> { fun f(x: Int<Long>): Int { return 1 } }
+            """ to "Int<Long>",
+            """
+                type Box<T>(x: T)
+                typeclass C<T> { fun status(): Int }
+                instance C<Box<Int, Long>> { fun status(): Int { return 1 } }
+            """ to "Box<Int, Long>",
+        )) {
+            source.writeText(declarations.trimIndent() + "\nfun main() {}")
+            BredToCCompilerFactory().create().compile(source).fold(
+                ifLeft = { errors ->
+                    assertTrue(errors.any { "Invalid instance target C<$target>" in it }, errors.toString())
+                },
+                ifRight = { error("Accepted invalid instance target $target") },
+            )
+        }
+    }
+
+    @Test
+    fun `instance must return the type promised by the typeclass`(@TempDir dir: Path) {
+        val source = dir.resolve("score.bred")
+        source.writeText("""
+            typeclass Scored<T> { fun score(v: T): Int }
+            instance Scored<Int> {
+                fun score(v: Int): String { return "unexpected" }
+            }
+            fun main() { println(score(3)) }
+        """.trimIndent())
+        BredToCCompilerFactory().create().compile(source).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any { "Scored<Int>.score" in it && "expected (Int): Int, got (Int): String" in it }, errors.toString())
+            },
+            ifRight = { error("Accepted a String result for an Int method") },
+        )
+    }
+
     @Test
     fun `inference still rejects different specializations of the same product`(@TempDir dir: Path) {
         val source = dir.resolve("different-boxes.bred")

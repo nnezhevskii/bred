@@ -1,5 +1,6 @@
 package org.nnezh.bred.ast
 
+import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.lexer.Position
 
@@ -137,11 +138,22 @@ data class TypeClassDeclAstNode(
     val methods: List<TypeClassMethodDeclAstNode>,
 ) : ASTNode
 
-data class TypeClassMethodDeclAstNode(
+data class TypeClassMethodDeclAstNode @JvmOverloads constructor(
     val name: String,
     val arguments: List<FunctionArgument>,
     val result: TypeSign,
-) : ASTNode
+    val hasExplicitResult: Boolean = true,
+) : ASTNode {
+    // Keep the original copy and copy$default JVM descriptors. Only plain Unit can stay implicit.
+    fun copy(
+        name: String = this.name,
+        arguments: List<FunctionArgument> = this.arguments,
+        result: TypeSign = this.result,
+    ): TypeClassMethodDeclAstNode = copy(
+        name, arguments, result,
+        hasExplicitResult = hasExplicitResult || result.name != TypeNames.UNIT || result.arguments.isNotEmpty(),
+    )
+}
 
 data class InstanceDeclAstNode(
     val typeClassName: String,

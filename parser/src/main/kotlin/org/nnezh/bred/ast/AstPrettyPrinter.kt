@@ -278,7 +278,8 @@ class AstPrettyPrinter(
 
         private fun methodSignature(node: TypeClassMethodDeclAstNode): String {
             val args = node.arguments.joinToString(", ") { argument(it) }
-            return "fun ${node.name}($args): ${type(node.result)}"
+            val result = if (node.hasExplicitResult) ": ${type(node.result)}" else ""
+            return "fun ${node.name}($args)$result"
         }
 
         private fun argument(node: FunctionArgument): String {

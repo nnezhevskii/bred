@@ -44,12 +44,13 @@ class TypeClassParser(
         match<Token.Keyword.Fun>(context.consumeToken()) { AstErrorFactory.buildError("fun", it) }
         val name = match<Token.Identifier>(context.consumeToken()) { AstErrorFactory.buildError("method name", it) }
         val args: List<FunctionArgument> = with(typeSignParser) { parseArguments(context) }
-        val result = if (context.top() is Token.Punctuation.Colon) {
+        val hasExplicitResult = context.top() is Token.Punctuation.Colon
+        val result = if (hasExplicitResult) {
             context.consumeToken()
             with(typeSignParser) { parse(context) }
         } else {
             TypeRef(TypeNames.UNIT)
         }
-        return TypeClassMethodDeclAstNode(name.lexeme, args, result)
+        return TypeClassMethodDeclAstNode(name.lexeme, args, result, hasExplicitResult)
     }
 }

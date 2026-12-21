@@ -203,6 +203,10 @@ public class TypeRegistry {
         type: TypeSign,
         genericScope: Map<String, TypeSign>,
     ): Either<String, TypeSign> {
+        // Only a resolved parameter can be substituted, even if a built-in shares its name.
+        if (type is GenericTypeSign) {
+            return (genericScope[type.name] ?: type).right()
+        }
         if (type.isArray) {
             val elementType = type.elementTypeOrNull
                 ?: return "Array type '${type.render()}' has no element type".left()

@@ -200,7 +200,7 @@ class ProgramTypeResolver(
     ): TypeClassMethodDeclAstNode =
         node.copy(
             arguments = node.arguments.map { resolveFunctionArgument(it, genericScope) },
-            result = resolveType(node.result, genericScope),
+            result = if (node.hasExplicitResult) resolveType(node.result, genericScope) else context.unitType,
         )
 
     private fun Raise<ASTError>.resolveInstance(

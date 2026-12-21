@@ -6,6 +6,29 @@ import org.junit.jupiter.params.provider.ValueSource
 
 class CompilerRegressionExecutionTest : NativeProgramTestSupport() {
     @Test
+    fun `type parameters named after builtins preserve array suffixes and implicit results`() {
+        assertOutput("""
+            typeclass Emit<Unit> { fun emit(x: Unit) }
+            instance Emit<Int> { fun emit(x: Int) { printInt(x) } }
+            typeclass First<Array> { fun first(values: Array[]): Int }
+            instance First<Int> { fun first(xs: Int[]): Int { return xs[0] } }
+            fun main() {
+                val a: Int[1] = [3]
+                emit(first(a))
+            }
+        """, listOf("3"))
+    }
+
+    @Test
+    fun `instance with a matching signature can rename its parameter`() {
+        assertOutput("""
+            typeclass Scored<T> { fun score(v: T): Int }
+            instance Scored<Int> { fun score(value: Int): Int { return value } }
+            fun main() { printInt(score(3)) }
+        """, listOf("3"))
+    }
+
+    @Test
     fun `temporary-like names and later declarations preserve original inputs`() {
         assertOutput("""
             fun first(var3: Int): Int { val result: Int = var3 + 1 val var4: Int = 99 return result }

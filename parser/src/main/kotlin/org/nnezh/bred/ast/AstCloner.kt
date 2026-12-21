@@ -246,10 +246,9 @@ object AstCloner {
         node: TypeClassMethodDeclAstNode,
         replacement: TypeReplacement?,
     ): TypeClassMethodDeclAstNode =
-        TypeClassMethodDeclAstNode(
-            name = node.name,
+        node.copy(
             arguments = node.arguments.map { cloneFunctionArgument(it, replacement) },
-            result = cloneTypeSign(node.result, replacement),
+            result = cloneTypeSign(node.result, if (node.hasExplicitResult) replacement else null),
         )
 
     private fun cloneInstance(

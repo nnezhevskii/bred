@@ -75,6 +75,8 @@ class TemplateInstantiator(
         }
 
     private fun instantiateOrAbort(root: ProgramRoot): ProgramRoot {
+        validateTypeClassesAndInstances(root)
+
         templates = root.functions
             .filter { it.genericParams.isNotEmpty() }
             .associateBy { it.name }
@@ -507,6 +509,76 @@ class TemplateInstantiator(
     private fun TypeSign.isArrayLike(): Boolean =
         isArray || name == TypeNames.ARRAY
 
+    private fun validateTypeClassesAndInstances(root: ProgramRoot) {
+        val arities = root.types.associate { it.name to it.genericParams.size }
+        fun validateArity(type: TypeSign, location: String, parameter: TypeSign? = null) {
+            if (type == parameter) return
+            val expected = if (type.isArray) 1 else arities[type.name] ?: 0
+            if (type.arguments.size != expected) {
+                fail("Invalid $location: ${type.name} expects $expected type arguments, got ${type.arguments.size}")
+            }
+            type.arguments.forEach { validateArity(it, location, parameter) }
+        }
+
+        val classes = root.typeClasses.indexUnique("typeclass") { it.name }
+        val contracts = classes.mapValues { (name, declaration) ->
+            declaration.methods.indexUnique("method in $name") { it.name }
+        }
+
+        // Implemented contracts are checked below after substitution, with the concrete instance in diagnostics.
+        val implemented = root.instances.mapTo(mutableSetOf()) { it.typeClassName }
+        for ((name, declaration) in classes) {
+            if (name in implemented) continue
+            val parameter = context.genericType(declaration.genericParam.name)
+            for (method in declaration.methods) {
+                val location = "typeclass signature $name.${method.name}"
+                method.arguments.forEach { validateArity(it.scopeType(), location, parameter) }
+                validateArity(method.result, location, parameter)
+            }
+        }
+
+        val seen = mutableSetOf<Pair<String, TypeSign>>()
+        for (instance in root.instances) {
+            val name = instance.typeClassName
+            val owner = "$name<${instance.type.render()}>"
+            val declaration = classes[name] ?: fail("Unknown typeclass $name for instance $owner")
+            validateArity(instance.type, "instance target $owner")
+            if (!seen.add(name to instance.type)) fail("Duplicate instance $owner")
+
+            val methods = instance.methods.indexUnique("method in $owner") { it.name }
+            val contract = contracts.getValue(name)
+            val mapping = mapOf(declaration.genericParam.name to instance.type)
+            // Resolve nested type arguments without generating specializations during validation.
+            fun substitute(type: TypeSign): TypeSign =
+                context.resolve(type, mapping) ?: fail("Cannot resolve ${type.render()} in $owner")
+
+            for ((method, required) in contract) {
+                val implementation = methods[method] ?: fail("Instance $owner does not implement $method")
+                if (implementation.genericParams.isNotEmpty()) fail("$owner.$method cannot be generic")
+                val expected = FunctionSignature(
+                    required.arguments.map { substitute(it.scopeType()) },
+                    substitute(required.result),
+                )
+                val actual = FunctionSignature(implementation.arguments.map { it.scopeType() }, implementation.result)
+                if (expected != actual) {
+                    fail("Signature mismatch for $owner.$method: expected ${expected.render()}, got ${actual.render()}")
+                }
+                val location = "instance signature $owner.$method"
+                actual.argumentTypes.forEach { validateArity(it, location) }
+                validateArity(actual.result, location)
+            }
+            methods.keys.firstOrNull { it !in contract }?.let { fail("Unexpected method $owner.$it") }
+        }
+    }
+
+    private fun <T> List<T>.indexUnique(kind: String, nameOf: (T) -> String): Map<String, T> =
+        buildMap {
+            for (item in this@indexUnique) {
+                val name = nameOf(item)
+                if (put(name, item) != null) fail("Duplicate $kind: $name")
+            }
+        }
+
     private fun replaceType(type: TypeSign, mapping: Map<String, TypeSign>): TypeSign {
         mapping[type.name]?.takeIf { type.arguments.isEmpty() }?.let { return it }
         if (type.isArray) {
@@ -725,7 +797,10 @@ class TemplateInstantiator(
     private data class FunctionSignature(
         val argumentTypes: List<TypeSign>,
         val result: TypeSign,
-    )
+    ) {
+        fun render(): String =
+            argumentTypes.joinToString(prefix = "(", postfix = "): ${result.render()}") { it.render() }
+    }
 
     private class InstantiationAbort(
         val error: ASTError,

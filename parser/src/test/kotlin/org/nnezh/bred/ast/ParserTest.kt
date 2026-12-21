@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.nnezh.bred.codegenerator.TemplateInstantiator
 import org.nnezh.bred.common.TypeRef
+import org.nnezh.bred.common.TypeSign
 import org.nnezh.bred.context.ProgramContextCollector
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.bred.context.ProgramTypeResolver
@@ -1338,6 +1339,147 @@ class ParserTest {
         )
 
         assertTrue(instantiateEither(root).isLeft())
+    }
+
+    @Test
+    fun `typeclass methods retain the three field JVM constructor and copy methods`() {
+        val cls = TypeClassMethodDeclAstNode::class.java
+        val fields = arrayOf(String::class.java, List::class.java, TypeSign::class.java)
+        val args = emptyList<FunctionArgument>()
+        val result = TypeRef("Unit")
+        val node = cls.getConstructor(*fields).newInstance("emit", args, result)
+        assertTrue(node.hasExplicitResult)
+        val copy = cls.getMethod("copy", *fields)
+        assertEquals(node.copy(name = "send"), copy.invoke(node, "send", args, result))
+
+        val implicit = node.copy(hasExplicitResult = false)
+        val copyDefault = cls.getMethod("copy\$default", cls, *fields, Integer.TYPE, Any::class.java)
+        // The old call copy(name = "send") defaults fields 2 and 3.
+        assertEquals(implicit.copy(name = "send"), copyDefault.invoke(null, implicit, "send", null, null, 6, null))
+
+        // The old call copy(result = ...) defaults fields 1 and 2.
+        val int = TypeRef("Int")
+        val edited = implicit.copy(result = int, hasExplicitResult = true)
+        assertEquals(edited, copyDefault.invoke(null, implicit, null, null, int, 3, null))
+        assertEquals(edited, copy.invoke(implicit, implicit.name, args, int))
+    }
+
+    @Test
+    fun `copying a method with a new result preserves it through printing and resolution`() {
+        val root = parse("typeclass C<T> { fun f(v: T) }")
+        val owner = root.typeClasses.single()
+        val method = owner.methods.single()
+        val printer = AstPrettyPrinter()
+
+        fun checkResult(copy: TypeClassMethodDeclAstNode, signature: String, result: String) {
+            val edited = root.copy(typeClasses = listOf(owner.copy(methods = listOf(copy))))
+            assertEquals(result, resolve(edited).typeClasses.single().methods.single().result.name)
+            assertEquals(signature, printer.render(copy))
+        }
+
+        checkResult(method.copy(name = "send"), "fun send(v: T)", "Unit")
+        checkResult(method.copy(result = TypeRef("Int")), "fun f(v: T): Int", "Int")
+        checkResult(method.copy("g", method.arguments, TypeRef("Long")), "fun g(v: T): Long", "Long")
+        checkResult(method.copy(result = TypeRef("T")), "fun f(v: T): T", "T")
+        checkResult(method.copy(hasExplicitResult = true), "fun f(v: T): Unit", "Unit")
+    }
+
+    @Test
+    fun `unimplemented typeclass signatures allow a parameter shadowing a generic type`() {
+        val box = "type Box<T>(x: T)"
+        instantiate(parse("$box typeclass C<T> { fun f(v: T): Box<T> }"))
+        instantiate(parse("$box typeclass C<Box> { fun f(v: Array<Box>): Box }"))
+    }
+
+    @Test
+    fun `unused instances must implement exactly one copy of each required method`() {
+        val contract = "typeclass Scored<T> { fun score(v: T): Int }"
+        val method = "fun score(x: Int): Int { return x }"
+        val valid = "instance Scored<Int> { $method }"
+        for ((source, diagnostic) in listOf(
+            valid to "Unknown typeclass Scored",
+            "$contract $contract" to "Duplicate typeclass: Scored",
+            "typeclass C<T> { fun f(x: T) fun f(y: T) }" to "Duplicate method in C: f",
+            "$contract $valid $valid" to "Duplicate instance Scored<Int>",
+            "$contract instance Scored<Int> {}" to "does not implement score",
+            "$contract instance Scored<Int> { fun score<U>(x: Int): Int { return x } }" to
+                "Scored<Int>.score cannot be generic",
+            "$contract instance Scored<Int> { $method $method }" to "Duplicate method in Scored<Int>: score",
+            "$contract instance Scored<Int> { $method fun extra() {} }" to "Unexpected method Scored<Int>.extra",
+            "$contract instance Scored<Int> { fun score(x: Long): Int { return 1 } }" to
+                "expected (Int): Int, got (Long): Int",
+            "$contract instance Scored<Int> { fun score(): Int { return 1 } }" to
+                "expected (Int): Int, got (): Int",
+        )) {
+            instantiateEither(parse(source)).fold(
+                ifLeft = { assertTrue(diagnostic in it.message, it.message) },
+                ifRight = { error("Expected $diagnostic for $source") },
+            )
+        }
+    }
+
+    @Test
+    fun `instance targets require the declared number of type arguments even for unused types`() {
+        val declarations = "type Box<T>(x: T) typeclass C<T> {}"
+        for ((target, reason) in listOf(
+            "Int<Long>" to "Int expects 0 type arguments, got 1",
+            "Box" to "Box expects 1 type arguments, got 0",
+            "Box<Int, Long>" to "Box expects 1 type arguments, got 2",
+            "Array<Box<Int, Long>>" to "Box expects 1 type arguments, got 2",
+        )) {
+            instantiateEither(parse("$declarations instance C<$target> {}")).fold(
+                ifLeft = { assertTrue("Invalid instance target C<$target>: $reason" in it.message, it.message) },
+                ifRight = { error("Accepted invalid instance target $target") },
+            )
+        }
+        instantiate(parse("$declarations instance C<Array<Box<Int>>> {}"))
+    }
+
+    @Test
+    fun `array suffix survives a type parameter named Array`() {
+        instantiate(parse("""
+            typeclass C<Array> { fun first(values: Array[]): Int }
+            instance C<Int> { fun first(xs: Int[]): Int { return xs[0] } }
+        """.trimIndent()))
+    }
+
+    @Test
+    fun `implicit Unit survives a type parameter named Unit and AST cloning`() {
+        val root = parse("""
+            typeclass C<Unit> { fun emit(x: Unit) }
+            instance C<Int> { fun emit(x: Int) {} }
+        """.trimIndent())
+        instantiate(cloneSubtree(root))
+    }
+
+    @Test
+    fun `cloning and printing distinguish implicit and explicit Unit results`() {
+        val methods = parse("typeclass C<Unit> { fun emit(x: Unit) fun id(x: Unit): Unit }")
+            .typeClasses.single().methods
+        val context = ProgramGlobalContext()
+        val (emit, id) = methods.map { cloneSubtreeReplacingType(it, "Unit", "Int", context) }
+        val printer = AstPrettyPrinter()
+        assertEquals("Unit", emit.result.name)
+        assertEquals("fun emit(x: Int)", printer.render(emit))
+        assertEquals("fun id(x: Int): Int", printer.render(id))
+    }
+
+    @Test
+    fun `only an explicit Unit result can refer to the type parameter`() {
+        val implementation = "instance C<Int> { fun emit(x: Int): Int { return x } }"
+        instantiate(parse("typeclass C<Unit> { fun emit(x: Unit): Unit } $implementation"))
+        instantiateEither(parse("typeclass C<Unit> { fun emit(x: Unit) } $implementation")).fold(
+            ifLeft = { assertTrue("expected (Int): Unit, got (Int): Int" in it.message, it.message) },
+            ifRight = { error("Accepted Int for an implicit Unit result") },
+        )
+    }
+
+    @Test
+    fun `instance validation substitutes nested parameters and return types`() {
+        instantiate(parse("""
+            typeclass First<T> { fun first(values: Array<T>): T }
+            instance First<Int> { fun first(xs: Array<Int>): Int { return xs[0] } }
+        """.trimIndent()))
     }
 
     @Test

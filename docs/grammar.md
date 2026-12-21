@@ -336,8 +336,10 @@ instanceDecl ::= "instance" typeSign "{" { functionDecl } "}" ;
 ```
 
 Typeclass declarations require exactly one unconstrained generic parameter.
-Typeclass methods are signatures only; method bodies are invalid. If a method
-result type is omitted, it defaults to `Unit`.
+Typeclass methods declare signatures without bodies. An omitted method result
+always means the built-in `Unit`. In `typeclass C<Unit>`, an explicit `: Unit`
+refers to the type parameter. Similarly, in `typeclass C<Array>`, the parameter
+`values: Array[]` denotes an array whose element type is the type parameter.
 
 An instance header must be a type sign with exactly one type argument. The
 outer type name is the typeclass name and the single argument is the target
