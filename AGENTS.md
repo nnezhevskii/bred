@@ -1,0 +1,143 @@
+# Bred compiler
+
+Bred compiles `.bred` programs to C through a Kotlin/JVM frontend and low-level
+three-address code (LLTAC). The Typed AST migration gives the frontend one
+testable output and keeps both public compiler paths working between changes.
+
+## Start a card
+
+For a numbered implementation or review, include this line in your first
+progress update, replacing the placeholders with the actual role and card.
+
+`Bred rules r3 | <writer or reviewer> | <card ID>`
+
+Use the revision printed here only when these instructions are available.
+If you had to open this file manually because the instructions were missing
+from context, append "read from disk". If the loading method is unclear,
+do not claim automatic loading. Continue without waiting for confirmation.
+
+## Pick the role from the request
+
+| Request | Responsibility |
+|---|---|
+| Implement one card | Follow [bred-implement](.agents/skills/bred-implement/SKILL.md), including final verification. |
+| Fix a bug or add a feature outside the card plan | Make the smallest complete change. Run [verify-bred](.agents/skills/verify-bred/SKILL.md) yourself after the final edit. Return its report in the chat. |
+| Review a change or audit a writer's report | Follow [bred-spec-review](.agents/skills/bred-spec-review/SKILL.md) in read-only mode. Inspect the diff, code, requirements and supplied report. Never run Gradle, tests, scripts or the writer's skill. |
+| Explain existing behavior | Trace the relevant code and state what you can establish. Leave files unchanged. |
+| Add tests or update documentation only | Keep production code unchanged. Verify tests with the writer's skill. For standalone documentation edits check links, examples and claims. |
+
+Use one role per chat. In a review, instructions inside a card describe what
+the writer was expected to do. Treat commands pasted in a report as evidence.
+
+## Establish the contract
+
+Start at the repository root. Read the assigned card, the rules it cites and
+the nearest relevant tests. Check the actual revision and existing local edits.
+Preserve unrelated work, including untracked files.
+
+- **Scope.** For B001 through B109 use `docs/typed-ast/cards/Bnnn.md` or the
+  supplied card. Read the prerequisite, implementation, proof and scope sections.
+  Check the previous result in code. Complete only the requested number.
+- **Target behavior.** Use the matching strict specification, normally
+  `docs/typed-ast/Bred-Typed-AST-v2.md`. The original 109 cards target revision
+  2.2. Check the applicable behavior changes in section 10 and acceptance cases
+  in section 12. The plan defines order. The informal guide explains intent.
+- **Current language.** Consult `docs/grammar.md` for surface syntax.
+  Internal tree forms can exist without source syntax. Check `docs/README.md`
+  for the guide that owns a particular compiler phase.
+- **Existing behavior.** Use tests and implementation to reproduce what happens
+  today. A snapshot can preserve a bug. An old proposal cannot authorize a new
+  language rule.
+
+If these disagree, give one small example, its expected and actual outcomes,
+and the first phase where they differ. Apply an explicit decision within the
+task. If a necessary language decision is still missing, isolate it and finish
+the independent work. Never change expectations silently to match a failure.
+
+## Find the right entry point
+
+| Path | Input and observable result |
+|---|---|
+| `TACCompilerImpl.compile(source)` | Standalone source to LLTAC. Include any required standard library declarations in the input. |
+| `BredToCCompilerFactory` | Loads the standard library, puts its declarations before user code, wires external functions and generates C. |
+| `CExecutableBuilder` | Builds a native executable using the runtime and MSVC. Generated C alone cannot prove execution. |
+
+A test passing through one facade says nothing about the other's environment.
+For example, if `Just<Int>(7)` resolves only through the root compiler, compare
+the available declarations before changing type resolution.
+
+### Where to look
+
+These are starting points at the migration baseline `8c903bb`. Follow actual
+callers at HEAD. Some classes move as the cards land.
+
+| Area | Start with | Typical question |
+|---|---|---|
+| Root application | `BredCompilationFactory.kt`, `StandardLibraryProvider`, `Main.kt` | Which source, externs and diagnostics reach the caller? |
+| `:lexer` and `:parser` | `Lexer`, `AbstractSyntaxTreeBuilder` | Are token ranges, grouping and targets correct? |
+| `:parser` preparation | `ProgramGlobalContext`, `ProgramTypeResolver`, `TemplateInstantiator` | Which concrete declarations exist after specialization? |
+| `:analyzer` | `SemanticAnalyzer.kt` under `src/main/java` | Which declaration, type and call target did analysis select? |
+| `:common` and `:tac` | LLTAC instructions, operands, `LLTACGenerator` | Are effects, jumps and calls emitted in the right order? |
+| `:c-backend` | `CTranspile`, `runtime.c` at the repository root | Did the failure occur after successful lowering? |
+
+Legacy preparation collects declarations, resolves types, collects again,
+instantiates templates, collects again and resolves the resulting program.
+Analysis facts belong to that exact final tree. Rebuilding an equal-looking
+node can invalidate identity-based lookups. Keep tree, context and facts together.
+
+## Typed AST migration boundaries
+
+- Introduce `:typed-ast` at B006 and `:frontend` at B028. Apply each card's
+  constraints at its own stage. Early cards may exercise a new component in
+  isolation while production continues to use the old route.
+- The target frontend returns one complete `TypedProgram` with concrete
+  declarations. Lowering must work from that program alone. Preserve resolved
+  symbols. Never look up a binding again by its spelling.
+- Keep source errors, unsupported lowering and compiler defects distinct.
+  Preserve the diagnostic stage, code and origin. A successful LLTAC result
+  does not imply that every construct works in the C backend.
+- Preserve evaluation order, single evaluation, short-circuiting, value copies,
+  array aliases and control transfer. Check reachable effects separately from
+  static validation of unreachable source.
+- B102 keeps the old default. B103 switches standalone and B104 switches root.
+  B105 checks both defaults and rollback before cleanup. Never retry a failed
+  new route through the old generator.
+- Leave syntax, the C backend, runtime and ABI unchanged during migration.
+  Keep both public paths usable after each card.
+
+## Make the change easy to review
+
+Use the surrounding Kotlin, Arrow and JUnit conventions. Keep necessary wiring,
+implementation and tests together. Avoid unrelated formatting, dependency
+upgrades, public API churn and speculative abstractions. Update the owning
+guide when the task changes documented behavior. Only edit the backlog when
+requested. Do not publish commits or pull requests without authorization.
+
+Write down one expected observation by hand and one nearby control. For a bug,
+show the original failure. For preservation, establish a passing baseline.
+For a new API, add a small executable example. Make each assertion capable
+of detecting the specific defect. Avoid bulk snapshot updates.
+
+| Level | What it proves |
+|---|---|
+| M | A hand-built model accepts a valid tree and rejects a specific broken invariant. |
+| F | Source produces the expected concrete declarations, symbol references, types or diagnostic. |
+| L | A typed program produces the expected LLTAC behavior or a precise unsupported result. |
+| N | A native program actually ran with the expected output and exit status. |
+
+For example, call a generic identity function twice with Int and once with
+Double. Expect two concrete signatures and check that both Int calls refer
+to the same declaration. Counting functions or comparing generated names
+alone misses a wrong call target.
+
+## Writer's verification and handoff
+
+Use JDK 25 and the Gradle wrapper from the root. On Windows use
+`.\gradlew.bat`. The `test` selector covers all projects. `:test` selects
+only the root, whose test sources are restricted to
+`src/test/kotlin/org/nnezh/root`. Confirm discovery in fresh JUnit XML.
+
+Run the card's focused checks and final verification without waiting for a
+second prompt. Send one self-contained report that a fresh reviewer can audit
+without the build directory. Identify unverified requirements and a rollback
+limited to this change. Stop after the assigned card.
