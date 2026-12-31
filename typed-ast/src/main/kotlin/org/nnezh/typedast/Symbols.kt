@@ -30,3 +30,39 @@ sealed class Symbol<I : SymbolId>(val id: I) {
 }
 
 class TypeSymbol(id: TypeId, val name: String, val origin: NodeOrigin) : Symbol<TypeId>(id)
+
+class FunctionSymbol(
+    id: FunctionId,
+    val name: String,
+    parameterTypes: List<ValueType>,
+    val returnType: ValueType,
+    val origin: NodeOrigin
+) : Symbol<FunctionId>(id) {
+    val parameterTypes = parameterTypes.immutableCopy()
+}
+
+class ExternalFunction(val symbol: FunctionSymbol, val origin: NodeOrigin) {
+    init {
+        require(origin is NodeOrigin.External && symbol.origin == origin) {
+            "External function and symbol must identify the same provider"
+        }
+    }
+}
+
+enum class VariableKind { GLOBAL, LOCAL, PARAMETER, PATTERN_BINDING }
+
+class VariableSymbol(
+    id: VariableId,
+    val name: String,
+    val type: ValueType,
+    val isReassignable: Boolean,
+    val kind: VariableKind,
+    val origin: NodeOrigin
+) : Symbol<VariableId>(id) {
+    init {
+        require(origin !is NodeOrigin.External) { "A variable cannot have an external origin" }
+        require(!isReassignable || kind == VariableKind.GLOBAL || kind == VariableKind.LOCAL) {
+            "$kind cannot be reassigned"
+        }
+    }
+}
