@@ -5,7 +5,7 @@ description: Implement one Bred Typed AST card B001 through B109 in the writer c
 
 # Implement one card
 
-A request such as `$bred-implement B001` assigns exactly one card. Keep the
+A request such as `bred-implement B001` assigns exactly one card. Keep the
 work in this checkout. Do not commit, publish, or move to the next card.
 
 ## Establish scope
@@ -24,6 +24,11 @@ work in this checkout. Do not commit, publish, or move to the next card.
    the permitted files or modules. For a test or baseline card leave production
    unchanged. B001 records real baseline results, including failures.
 
+5. Before any edits, builds, reproductions or tests, send the short Russian
+   explanation required by the "Explain the card before starting work" section
+   of AGENTS.md. Make it specific to the actual card, then proceed without
+   waiting for approval. Skip duplication if already sent for this assignment.
+
 ## Implement and prove
 
 - Start with the smallest reproducible case. Derive expected results from the
@@ -34,7 +39,7 @@ work in this checkout. Do not commit, publish, or move to the next card.
   Keep both public routes usable at the current stage.
 - For reviewer feedback, check each finding against the rule and code.
   Fix confirmed defects. Give evidence for any disagreement.
-- Inspect the final diff and new files. Run
+- Inspect the final diff and new files. Read and execute
   [verify-bred](../verify-bred/SKILL.md) yourself in this session. Follow
   its full procedure even if nested skill invocation is unavailable. Reuse
   equivalent checks already run on the identical final state.

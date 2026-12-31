@@ -4,17 +4,55 @@ Bred compiles `.bred` programs to C through a Kotlin/JVM frontend and low-level
 three-address code (LLTAC). The Typed AST migration gives the frontend one
 testable output and keeps both public compiler paths working between changes.
 
-## Start a card
+## Start a card in Codex
+
+Use the requested skill name and one card ID. Only the combined workflow
+delegates. When the user requests bred-run, explicitly spawn one independent
+review subagent with a clean context after successful mandatory verification.
+Use the same checkout and wait for its response. This instruction authorizes
+that review step only. Never delegate a standalone writer or review task.
+
+- [bred-run](.agents/skills/bred-run/SKILL.md) B004 — implement, verify,
+  hand off the report, wait for independent review and summarize or escalate.
+- bred-implement B004 — implement, verify and return the full report.
+- verify-bred B004 — run verification only and return the full report.
+- bred-spec-review B004 — inspect the supplied report and changes in a
+  separate chat without edits or execution.
+
+In a full run the parent remains the writer. The child follows the review
+skill in read-only mode. Treat the no-write rule as an instruction unless
+the host actually enforces it. The writer must never approve its own work.
+No automatic fixes after rejection, commits or next card.
 
 For a numbered implementation or review, include this line in your first
 progress update, replacing the placeholders with the actual role and card.
 
-`Bred rules r3 | <writer or reviewer> | <card ID>`
+`Bred rules r7 | <writer or reviewer> | <card ID>`
 
 Use the revision printed here only when these instructions are available.
 If you had to open this file manually because the instructions were missing
 from context, append "read from disk". If the loading method is unclear,
 do not claim automatic loading. Continue without waiting for confirmation.
+
+## Explain the card before starting work
+
+For both bred-implement and bred-run, the writer must first read the card,
+the cited rules and enough of the checkout to understand the task. Limit
+this preparation to read-only inspection. Then send the user one short
+progress message in plain Russian before editing files, reproducing the
+case, running tests or starting a build. The startup marker alone is
+insufficient. If it was already sent, do not repeat it.
+
+In three to five sentences, explain what problem the card addresses, what
+you will actually change, what will stay untouched and how you will check
+the result. Give a concrete example when useful. Explain technical terms
+through observable behavior. Avoid repeating the card verbatim or listing
+rule IDs. For test-only work, say which regression the test should catch
+and that the compiler itself will stay unchanged.
+
+Continue immediately unless the user explicitly requested a pause. Give
+the explanation once per assignment, including in the combined workflow.
+Standalone verification and read-only review do not need this introduction.
 
 ## Pick the role from the request
 
