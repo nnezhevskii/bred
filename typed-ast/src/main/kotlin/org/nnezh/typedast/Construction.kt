@@ -83,7 +83,7 @@ private fun FieldSymbol.matches(other: FieldSymbol) =
     id == other.id && name == other.name && origin == other.origin &&
         owner.matches(other.owner) && type.matches(other.type)
 
-private fun ValueType.matches(other: ExpressionType): Boolean = when (this) {
+internal fun ValueType.matches(other: ExpressionType): Boolean = when (this) {
     is ArrayType -> other is ArrayType && elementType.matches(other.elementType)
     is ProductType -> other is ProductType && symbol.matches(other.symbol)
     is SumType -> other is SumType && symbol.matches(other.symbol)
