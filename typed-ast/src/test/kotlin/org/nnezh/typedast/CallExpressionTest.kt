@@ -67,9 +67,10 @@ class CallExpressionTest {
 
     @Test
     fun neverPropagatesButLaterArgumentsAreStillChecked() {
-        assertSame(NeverType, target.callResultType(listOf(NeverType, StringType)))
-        assertSame(NeverType, target.callResultType(listOf(IntType, NeverType)))
+        val exit = ReturnExpression(IntLiteral(1, source), source)
+        assertSame(NeverType, CallExpression(target, listOf(exit, second), source).type)
+        assertSame(NeverType, CallExpression(target, listOf(first, exit), source).type)
         assertFalse(NeverType.needsDiscard())
-        assertThrows<IllegalArgumentException> { target.callResultType(listOf(NeverType, IntType)) }
+        assertThrows<IllegalArgumentException> { CallExpression(target, listOf(exit, first), source) }
     }
 }

@@ -80,10 +80,20 @@ class DeclarationTest {
     @Test
     fun neverPropagatesLocallyAndLaterTypesAreStillChecked() {
         val local = symbol(ints)
-        assertSame(NeverType, declarationType(local, IntType, sequenceOf(IntType, NeverType)))
-        assertThrows<IllegalArgumentException> { declarationType(local, IntType, sequenceOf(NeverType, LongType)) }
+        val exit = ReturnExpression(IntLiteral(0, origin), origin)
+        assertSame(NeverType, DeclarationExpression(symbol(IntType), exit, origin).type)
+        fun array(first: TypedExpression, second: TypedExpression) =
+            StaticArrayDeclaration(local, 2, Explicit(listOf(first, second), origin), origin)
+        assertSame(UnitType, array(one, one).type)
+        assertSame(NeverType, array(one, exit).type)
+        assertSame(NeverType, array(exit, one).type)
+        assertThrows<IllegalArgumentException> { array(exit, LongLiteral(1L, origin)) }
         val global = symbol(IntType, kind = VariableKind.GLOBAL)
-        assertThrows<IllegalArgumentException> { declarationType(global, IntType, sequenceOf(NeverType)) }
+        assertThrows<IllegalArgumentException> { DeclarationExpression(global, exit, origin) }
+        val globalArray = symbol(ints, kind = VariableKind.GLOBAL)
+        assertThrows<IllegalArgumentException> {
+            StaticArrayDeclaration(globalArray, 2, Explicit(listOf(one, exit), origin), origin)
+        }
     }
 
     @Test

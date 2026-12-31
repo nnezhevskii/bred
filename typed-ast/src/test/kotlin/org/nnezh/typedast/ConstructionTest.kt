@@ -95,7 +95,8 @@ class ConstructionTest {
 
     @Test
     fun neverReceiverStillRequiresRealProductField() {
-        assertSame(NeverType, definition.accessType(NeverType, x))
+        val exit = ReturnExpression(first.value, source)
+        assertSame(NeverType, FieldAccess(exit, x, definition, use).type)
         val changed = TypeSymbol(point.id, point.name, use)
         for (fake in listOf(
             FieldSymbol(x.id, x.name, x.type, owner, use),
@@ -104,11 +105,23 @@ class ConstructionTest {
             FieldSymbol(x.id, x.name, LongType, owner, source)
         )) {
             assertEquals(x, fake)
-            assertThrows<IllegalArgumentException> { definition.accessType(NeverType, fake) }
+            assertThrows<IllegalArgumentException> { FieldAccess(exit, fake, definition, use) }
         }
         assertThrows<IllegalArgumentException> { definition.accessType(ProductType(changed), x) }
         val forged = FieldInitializer(FieldSymbol(x.id, x.name, x.type, owner, use), first.value, source)
         assertThrows<IllegalArgumentException> { ProductConstruction(definition, listOf(forged, second), use) }
+    }
+
+    @Test
+    fun returnInInitializerPropagatesWithoutRelaxingLaterFields() {
+        val exit = ReturnExpression(first.value, source)
+        val stop = FieldInitializer(x, exit, source)
+        assertSame(NeverType, ProductConstruction(definition, listOf(stop, second), use).type)
+        val last = FieldInitializer(y, exit, source)
+        assertSame(NeverType, ProductConstruction(definition, listOf(first, last), use).type)
+        assertThrows<IllegalArgumentException> { ProductConstruction(definition, listOf(stop, first), use) }
+        val argument = FieldInitializer(payload.field, exit, source)
+        assertSame(NeverType, SumConstruction(choice, left, listOf(argument), use).type)
     }
 
     @Test

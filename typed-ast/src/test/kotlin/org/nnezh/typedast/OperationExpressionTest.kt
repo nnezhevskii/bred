@@ -14,6 +14,7 @@ import org.nnezh.typedast.BinaryOperation.*
 class OperationExpressionTest {
     private val source = NodeOrigin.Source(SourceSpan("a.bred", Position(1, 1, 0), Position(1, 2, 1)))
     private val origin = NodeOrigin.Synthetic(source.span)
+    private val exit = ReturnExpression(IntLiteral(1, source), source)
     private val numbers = listOf(IntType, LongType, DoubleType)
     private val values = numbers + listOf(
         BooleanType, StringType, UnitType, ArrayType(UnitType), ArrayType(IntType),
@@ -34,7 +35,7 @@ class OperationExpressionTest {
     @ParameterizedTest
     @MethodSource("unaryCases")
     fun unaryMatrix(op: UnaryOperation, allowed: List<ValueType>) {
-        assertSame(NeverType, op.resultType(NeverType))
+        assertSame(NeverType, UnaryExpression(op, exit, origin).type)
         for (type in values) {
             val operand = read(type, 1)
             if (type in allowed) {
@@ -81,14 +82,15 @@ class OperationExpressionTest {
     @ParameterizedTest
     @MethodSource("binaryCases")
     fun neverPropagatesWithoutHidingInvalidOperands(op: BinaryOperation, allowed: List<ValueType>) {
-        assertSame(NeverType, op.resultType(NeverType, NeverType))
+        assertSame(NeverType, BinaryExpression(op, exit, exit, origin).type)
         for (type in values) {
+            val operand = read(type, 1)
             if (type in allowed) {
-                assertSame(NeverType, op.resultType(type, NeverType))
-                assertSame(NeverType, op.resultType(NeverType, type))
+                assertSame(NeverType, BinaryExpression(op, operand, exit, origin).type)
+                assertSame(NeverType, BinaryExpression(op, exit, operand, origin).type)
             } else {
-                assertThrows<IllegalArgumentException> { op.resultType(type, NeverType) }
-                assertThrows<IllegalArgumentException> { op.resultType(NeverType, type) }
+                assertThrows<IllegalArgumentException> { BinaryExpression(op, operand, exit, origin) }
+                assertThrows<IllegalArgumentException> { BinaryExpression(op, exit, operand, origin) }
             }
         }
     }

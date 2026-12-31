@@ -59,16 +59,34 @@ class AssignmentTest {
 
     @Test
     fun neverDoesNotHideInvalidIndexOrValue() {
-        assertSame(NeverType, arrayAccessType(NeverType, IntType))
-        assertThrows<IllegalArgumentException> { arrayAccessType(NeverType, StringType) }
-        assertThrows<IllegalArgumentException> { arrayTargetType(NeverType, IntType) }
-        assertSame(NeverType, arrayAccessType(arrayType, NeverType))
-        assertThrows<IllegalArgumentException> { arrayAccessType(IntType, NeverType) }
-        val target = arrayTargetType(arrayType, NeverType)
-        assertSame(IntType, target)
-        assertSame(NeverType, assignmentType(target, NeverType, IntType))
-        assertThrows<IllegalArgumentException> { assignmentType(target, NeverType, StringType) }
-        assertSame(NeverType, assignmentType(target, IntType, NeverType))
+        val exit = ReturnExpression(IntLiteral(1, origin), origin)
+        val text = StringLiteral("oops", origin)
+        assertSame(NeverType, ArrayElementAccess(exit, zero, origin).type)
+        assertThrows<IllegalArgumentException> { ArrayElementAccess(exit, text, origin) }
+        assertThrows<IllegalArgumentException> { ArrayElementTarget(exit, zero, origin) }
+
+        val array = VariableReference(variable(arrayType), origin)
+        assertSame(NeverType, ArrayElementAccess(array, exit, origin).type)
+        assertThrows<IllegalArgumentException> { ArrayElementAccess(zero, exit, origin) }
+        val target = ArrayElementTarget(array, exit, origin)
+        assertSame(IntType, target.type)
+        assertSame(NeverType, AssignmentExpression(target, zero, origin).type)
+        assertThrows<IllegalArgumentException> { AssignmentExpression(target, text, origin) }
+    }
+
+    @Test
+    fun returnOnRightPreventsEveryKindOfWrite() {
+        val exit = ReturnExpression(zero, origin)
+        val array = VariableReference(variable(arrayType), origin)
+        val targets = listOf(
+            VariableTarget(variable(IntType, true), origin),
+            FieldTarget(variable(ProductType(c)), NonEmpty(listOf(x)), origin),
+            ArrayElementTarget(array, zero, origin)
+        )
+        for (target in targets) {
+            assertSame(UnitType, AssignmentExpression(target, zero, origin).type)
+            assertSame(NeverType, AssignmentExpression(target, exit, origin).type)
+        }
     }
 
     @Test
