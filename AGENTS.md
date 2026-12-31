@@ -22,12 +22,17 @@ that review step only. Never delegate a standalone writer or review task.
 In a full run the parent remains the writer. The child follows the review
 skill in read-only mode. Treat the no-write rule as an instruction unless
 the host actually enforces it. The writer must never approve its own work.
-No automatic fixes after rejection, commits or next card.
+Only in bred-run, authorize up to three review rounds with that same reviewer.
+The initial review counts as round one. Between rounds the writer may fix
+in-scope findings, supply missing evidence or challenge findings with reasons.
+Only the reviewer can close a finding. Follow the immediate escalation rules
+in bred-run. Report every disagreement, including resolved ones, in chat.
+Never stage, commit, publish or advance to the next card in this workflow.
 
 For a numbered implementation or review, include this line in your first
 progress update, replacing the placeholders with the actual role and card.
 
-`Bred rules r7 | <writer or reviewer> | <card ID>`
+`Bred rules r8 | <writer or reviewer> | <card ID>`
 
 Use the revision printed here only when these instructions are available.
 If you had to open this file manually because the instructions were missing

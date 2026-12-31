@@ -1,6 +1,6 @@
 ---
 name: bred-spec-review
-description: Independently review a Bred implementation against its card, specification, Git diff and pasted verification report in a fresh chat. Static review only. Never rerun builds or tests.
+description: Independently review a Bred implementation against its card, specification, Git diff and pasted verification report in a fresh chat or as the assigned reviewer for subsequent rounds of one bred-run. Static review only. Never rerun builds or tests.
 ---
 
 # Review the code and the writer's evidence
@@ -73,6 +73,36 @@ in order of impact. For each, cite the rule, file and line or report excerpt,
 observed mismatch, consequence and smallest useful correction. Identify any
 specific missing evidence. Avoid repeating the whole report.
 
-End with one decision, choosing "Changes required", "Insufficient evidence"
+For standalone review, end with one decision, choosing "Changes required", "Insufficient evidence"
 or "No issues found in the supplied materials". State that you did not rerun
 the tests.
+
+## Delegated bred-run reviews only
+
+Use the same issue IDs across all rounds. Assign each distinct finding an ID
+such as F01, a requirement, evidence, impact and a concrete closure condition.
+For every earlier finding, explicitly record its current state and why.
+
+- OPEN — unresolved, missing evidence or reopened after a regression.
+- FIXED — you confirmed the correction against the diff and evidence.
+- EVIDENCE_CONFIRMED — missing proof was supplied and checked.
+- OBJECTION_ACCEPTED — the writer challenged your finding and you verified
+  the counterargument. Cite the decisive rule or observation.
+
+Review the whole current change as well as the delta. Check that fixes did
+not break earlier behavior. Acknowledge new findings under new IDs. Reopen
+the original ID if the same defect returns. Never close an item by omission,
+deference to the writer, or pressure to finish within the remaining rounds.
+
+Use the actual card, full HEAD and round number. End with exactly one line
+in the following format, replacing the placeholders with observed values.
+
+~~~text
+Bnnn | <full HEAD or UNKNOWN> | R<n> | <verdict>
+~~~
+
+Use ESCALATE for a decision reserved to the owner, CHANGES_REQUIRED for
+confirmed unresolved violations, INSUFFICIENT_EVIDENCE for missing proof,
+or APPROVED only when all findings are explicitly closed, mandatory evidence
+is sufficient and the current change satisfies the card. Do not approve with
+open issues. A later round must evaluate the updated report independently.

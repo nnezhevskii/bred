@@ -43,6 +43,8 @@ work in this checkout. Do not commit, publish, or move to the next card.
   [verify-bred](../verify-bred/SKILL.md) yourself in this session. Follow
   its full procedure even if nested skill invocation is unavailable. Reuse
   equivalent checks already run on the identical final state.
-- Return the verification report in the chat. Distinguish pre-existing
+- In bred-run, send the full report to the assigned reviewer and follow
+  the combined workflow's revision limits and final summary rules.
+  For standalone implementation, return the verification report in the chat. Distinguish pre-existing
   failures, new regressions and missing evidence. If a mandatory check is
   blocked, report the exact blocker and leave acceptance pending.
