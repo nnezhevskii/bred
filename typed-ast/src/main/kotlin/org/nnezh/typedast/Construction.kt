@@ -47,14 +47,19 @@ class SumConstruction private constructor(
         this(definition, SumType(definition.symbol), variant, initializers.immutableCopy(), origin)
 
     init {
-        val declared = definition.variants.singleOrNull { it.id == variant.id }
-        require(declared != null && declared.name == variant.name && declared.origin == variant.origin &&
-            declared.fields.size == variant.fields.size &&
-            declared.fields.indices.all { declared.fields[it].matches(variant.fields[it]) }) {
-            "Unknown or inconsistent variant ${variant.name} in ${sum.symbol.name}"
-        }
+        val declared = definition.requireVariant(variant)
         checkInitializers(declared.fields, FieldOwner.Variant(variant.id), initializers)
     }
+}
+
+internal fun SumDefinition.requireVariant(variant: VariantSymbol): VariantSymbol {
+    val declared = variants.singleOrNull { it.id == variant.id }
+    require(declared != null && declared.name == variant.name && declared.origin == variant.origin &&
+        declared.fields.size == variant.fields.size &&
+        declared.fields.indices.all { declared.fields[it].matches(variant.fields[it]) }) {
+        "Unknown or inconsistent variant ${variant.name} in ${symbol.name}"
+    }
+    return declared
 }
 
 private fun ValueType.constructionType(initializers: List<FieldInitializer>): ExpressionType =
@@ -79,7 +84,7 @@ private fun FieldOwner.matches(other: FieldOwner) = when (this) {
     is FieldOwner.Variant -> this == other
 }
 
-private fun FieldSymbol.matches(other: FieldSymbol) =
+internal fun FieldSymbol.matches(other: FieldSymbol) =
     id == other.id && name == other.name && origin == other.origin &&
         owner.matches(other.owner) && type.matches(other.type)
 
