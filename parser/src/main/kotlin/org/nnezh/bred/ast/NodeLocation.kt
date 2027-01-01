@@ -70,7 +70,8 @@ internal fun ASTNode.assignFile(file: String) {
 private fun NodeLocation.inFile(file: String): NodeLocation =
     copy(file = file, fields = fields.mapValues { (_, field) -> field.inFile(file) })
 
-private fun ASTNode.children(): List<ASTNode> = when (this) {
+/** Direct child nodes. */
+fun ASTNode.children(): List<ASTNode> = when (this) {
     is ProgramRoot -> functions + globalVariables + types + typeClasses + instances
     is DeclareProductTypeASTNode -> emptyList()
     is DeclareSumTypeASTNode -> variants
