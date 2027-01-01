@@ -8,6 +8,7 @@ import org.nnezh.bred.ast.FunctionDeclAstNode
 import org.nnezh.bred.ast.InstanceDeclAstNode
 import org.nnezh.bred.ast.Parser
 import org.nnezh.bred.ast.TokensContext
+import org.nnezh.bred.ast.at
 import org.nnezh.bred.ast.match
 import org.nnezh.lexer.Token
 
@@ -16,8 +17,11 @@ class InstanceParser(
     private val typeSignParser: TypeSignParser = TypeSignParser(),
 ) : Parser<InstanceDeclAstNode> {
     override fun Raise<ASTError>.parse(context: TokensContext): InstanceDeclAstNode {
+        val start = context.start()
         match<Token.Keyword.Instance>(context.consumeToken()) { AstErrorFactory.buildError("instance", it) }
+        val headerStart = context.start()
         val instanceType = with(typeSignParser) { parse(context) }
+        val headerRange = context.rangeFrom(headerStart)
         if (instanceType.args.size != 1) {
             raise(AstErrorFactory.buildError("single instance type argument", context.top()))
         }
@@ -32,5 +36,6 @@ class InstanceParser(
         }
         match<Token.Punctuation.RBrace>(context.consumeToken()) { AstErrorFactory.buildError("}", it) }
         return InstanceDeclAstNode(instanceType.name, instanceType.args.single(), methods)
+            .at(context.rangeFrom(start), writtenType = headerRange)
     }
 }

@@ -202,7 +202,7 @@ class ProgramTypeResolver(
         node.copy(
             arguments = node.arguments.map { resolveFunctionArgument(it, genericScope) },
             result = if (node.hasExplicitResult) resolveType(node.result, genericScope) else context.unitType,
-        )
+        ).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveInstance(
         node: InstanceDeclAstNode,
@@ -210,7 +210,7 @@ class ProgramTypeResolver(
         node.copy(
             type = resolveType(node.type, emptyMap()),
             methods = node.methods.map { resolveFunction(it, context.genericScope(it.genericParams)) },
-        )
+        ).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveType(
         type: TypeSign,

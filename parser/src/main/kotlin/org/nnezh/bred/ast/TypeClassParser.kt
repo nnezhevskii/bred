@@ -9,9 +9,11 @@ import org.nnezh.bred.ast.Parser
 import org.nnezh.bred.ast.TokensContext
 import org.nnezh.bred.ast.TypeClassDeclAstNode
 import org.nnezh.bred.ast.TypeClassMethodDeclAstNode
+import org.nnezh.bred.ast.at
 import org.nnezh.bred.ast.match
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
+import org.nnezh.lexer.SourceRange
 import org.nnezh.lexer.Token
 
 class TypeClassParser(
@@ -41,16 +43,20 @@ class TypeClassParser(
     }
 
     private fun Raise<ASTError>.parseMethodSignature(context: TokensContext): TypeClassMethodDeclAstNode {
+        val start = context.start()
         match<Token.Keyword.Fun>(context.consumeToken()) { AstErrorFactory.buildError("fun", it) }
         val name = match<Token.Identifier>(context.consumeToken()) { AstErrorFactory.buildError("method name", it) }
         val args: List<FunctionArgument> = with(typeSignParser) { parseArguments(context) }
         val hasExplicitResult = context.top() is Token.Punctuation.Colon
+        var resultRange: SourceRange? = null
         val result = if (hasExplicitResult) {
             context.consumeToken()
-            with(typeSignParser) { parse(context) }
+            val resultStart = context.start()
+            with(typeSignParser) { parse(context) }.also { resultRange = context.rangeFrom(resultStart) }
         } else {
             TypeRef(TypeNames.UNIT)
         }
         return TypeClassMethodDeclAstNode(name.lexeme, args, result, hasExplicitResult)
+            .at(context.rangeFrom(start), nameRange = name.range, writtenType = resultRange)
     }
 }

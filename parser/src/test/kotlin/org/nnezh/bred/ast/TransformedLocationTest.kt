@@ -151,6 +151,19 @@ class TransformedLocationTest {
     }
 
     @Test
+    fun typeclassesAndInstancesKeepTheirPlacesUntilSpecialization() {
+        val root = LocatedSource(
+            "typeclass C<T> { fun m(x: T): Int fun n(x: T) } instance C<Int> { fun m(x: Int): Int { return x } fun n(x: Int) { } }",
+            "all.bred",
+        ).root
+        val placed = root.nodes().filter { it is TypeClassMethodDeclAstNode || it is InstanceDeclAstNode }
+        assertEquals(3, placed.size)
+        assertEquals(setOf("all.bred"), placed.map { it.location?.file }.toSet())
+        assertEquals(root.places(), cloneSubtree(root).places())
+        assertEquals(root.places(), root.resolved().places())
+    }
+
+    @Test
     fun operatorTokensSurviveInFunctionsAndInstanceMethods() {
         val text = """
             typeclass Same<A> { fun same(a: A, b: A): Boolean }

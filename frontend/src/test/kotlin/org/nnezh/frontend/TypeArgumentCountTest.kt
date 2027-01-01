@@ -2,6 +2,7 @@ package org.nnezh.frontend
 
 import arrow.core.getOrElse
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.nnezh.frontend.DiagnosticCode.TYPE_ARGUMENT_COUNT_MISMATCH
@@ -54,9 +55,168 @@ class TypeArgumentCountTest {
 
     @Test
     fun wrongArgumentsInASignatureDoNotPublishTheSpecialization() {
-        // Only the specialized field shows the error here: Box<Box> has the right count itself.
-        assertErrors("$box\nfun f(b: Box<Box>): Unit {}", "Box expects 1 type arguments, got 0" to "x: T")
-        assertErrors("$box\nfun f(b: Box<Int<Long>>): Unit {}", "Int expects 0 type arguments, got 1" to "x: T")
+        assertErrors("$box\nfun f(b: Box<Box>): Unit {}", "Box expects 1 type arguments, got 0" to "b: Box<Box>")
+        assertErrors("$box\nfun f(b: Box<Int<Long>>): Unit {}", "Int expects 0 type arguments, got 1" to "b: Box<Int<Long>>")
+    }
+
+    @Test
+    fun everyOtherPlaceOfATypeIsChecked() {
+        // The place with the type left out, and the part of it that the error must cover.
+        val places = listOf(
+            "fun f(p: #): Unit {}" to "p: #",
+            "fun f(p: #[]): Unit {}" to "p: #[]",
+            "fun unused<T>(t: T, p: #): Unit {}" to "p: #",
+            "fun f(p: #): # { return p }" to "p: #|#",
+            "fun f(p: Box<Int>): Unit { val v: # = p }" to "val v: # = p",
+            "fun f(p: Box<Int>): Unit { var v: # = p }" to "var v: # = p",
+            "fun f(): Unit { if (true) { while (true) { val v: #[2] } } }" to "val v: #[2]",
+            "fun unused<T>(t: T, p: Box<Int>): Unit { val v: # = p }" to "val v: # = p",
+            "val g: #[2]" to "val g: #[2]",
+            "fun id<T>(x: T): T { return x }\nfun f(p: Box<Int>): Unit { val v: Box<Int> = id<#>(p) }" to "id<#>(p)",
+            "fun f(p: Box<Int>): Unit { val v: Box<Box<Int>> = Box<#>(p) }" to "Box<#>(p)",
+            "fun f(p: Box<Int>): Unit { val v: M<Box<Int>> = Just<#>(p) }" to "Just<#>(p)",
+            "typeclass C<T> {}\ninstance C<#> {}" to "C<#>",
+            "typeclass C<T> { fun m(x: T, p: #): Int }" to "p: #",
+            "typeclass C<T> { fun m(x: T): # }" to "#",
+            "typeclass C<T> { fun m(x: T, p: Box<Int>): Box<Int> }\n" +
+                "instance C<Int> { fun m(x: Int, p: #): # { val v: # = p return p } }" to "p: #|#|val v: # = p",
+        )
+        for ((place, covered) in places) {
+            val source = "$box\ntype M<T> = Nope | Just<T>(value: T)\n$place"
+            val control = source.replace("#", "Box<Int>")
+            assertEquals(emptyList<Diagnostic>(), checkTypeArguments(parseProgram(control), emptySet()).getOrElse { error(it.message) }, place)
+            // Specialization does not rewrite instance methods yet, so the old route also rejects Box<Int> there.
+            val complete = if ("instance C<Int>" in place) source.replace("Box<Int>", "Array<Int>").replace("#", "Array<Int>") else control
+            buildTypes(complete).getOrElse { error("$place: ${it.errors}") }
+            for ((type, message) in listOf(
+                "Box" to "Box expects 1 type arguments, got 0",
+                "Box<Int, Long>" to "Box expects 1 type arguments, got 2",
+                "Int<Long>" to "Int expects 0 type arguments, got 1",
+                "Array<Int, Long>" to "Array expects 1 type arguments, got 2",
+                "Box<Box>" to "Box expects 1 type arguments, got 0",
+            )) {
+                val errors = covered.split("|").map { message to it.replace("#", type) }
+                assertErrors(source.replace("#", type), *errors.toTypedArray())
+            }
+        }
+    }
+
+    @Test
+    fun scalarGlobalIsCheckedLikeALocal() {
+        for (type in listOf("Box", "Int<Long>")) {
+            val name = type.substringBefore("<")
+            val counts = if (name == "Box") "1 type arguments, got 0" else "0 type arguments, got 1"
+            assertErrors("$box\nval g: $type = 1", "$name expects $counts" to "val g: $type = 1")
+        }
+        buildTypes("$box\nval g: Box<Int> = Box<Int>(1)").getOrElse { error("${it.errors}") }
+    }
+
+    @Test
+    fun explicitArgumentsMatchTheCalledDeclaration() {
+        val declarations = """
+            $box
+            type Plain(x: Int)
+            type M<T> = Nope | Just<T>(value: T)
+            type S = One(x: Int) | Two
+            type Pair<A, B>(a: A, b: B)
+            typeclass Show<T> { fun show(x: T): String }
+            instance Show<Int> { fun show(x: Int): String { return intToString(x) } }
+            fun id<T>(x: T): T { return x }
+            fun first<A, B>(a: A, b: B): A { return a }
+            fun one(x: Int): Int { return x }
+        """.trimIndent()
+        fun body(call: String) = "$declarations\nfun f(): Unit { val v: #TYPE = $call }"
+        for ((type, call) in listOf(
+            "Int" to "id<Int>(1)", "Int" to "id(1)",
+            "Int" to "first<Int, Long>(1, 2L)", "Int" to "first(1, 2L)",
+            "Box<Int>" to "Box<Int>(1)", "M<Int>" to "Just<Int>(1)", "Pair<Int, Long>" to "Pair<Int, Long>(1, 2L)",
+            "Int" to "one(1)", "Plain" to "Plain(1)", "S" to "One(1)", "String" to "show(1)", "String" to "intToString(1)",
+            "Box<Int>" to "id<Box<Int>>(Box<Int>(1))",
+        )) buildTypes(body(call).replace("#TYPE", type)).getOrElse { error("$call: ${it.errors}") }
+
+        for ((call, expected, actual) in listOf(
+            Triple("id<Int, Long>(1)", 1, 2),
+            Triple("first<Int>(1, 2L)", 2, 1),
+            Triple("first<Int, Long, Int>(1, 2L)", 2, 3),
+            Triple("Box<Int, Long>(1)", 1, 2),
+            Triple("Pair<Int>(1, 2L)", 2, 1),
+            Triple("Just<Int, Long>(1)", 1, 2),
+            Triple("one<Int>(1)", 0, 1),
+            Triple("Plain<Int>(1)", 0, 1),
+            Triple("One<Int>(1)", 0, 1),
+            Triple("show<Int>(1)", 0, 1),
+            Triple("intToString<Int>(1)", 0, 1),
+        )) {
+            val name = call.substringBefore("<")
+            assertErrors(body(call).replace("#TYPE", "Int"), "$name expects $expected type arguments, got $actual" to call)
+        }
+        assertErrors(
+            body("id<Int, Long>(one<Box>(1))").replace("#TYPE", "Int"),
+            "id expects 1 type arguments, got 2" to "id<Int, Long>(one<Box>(1))",
+            "one expects 0 type arguments, got 1" to "one<Box>(1)",
+            "Box expects 1 type arguments, got 0" to "one<Box>(1)",
+        )
+    }
+
+    @Test
+    fun functionChosenInsteadOfAVariantTakesNoArguments() {
+        val maybe = "type M<T> = Nope | Just<T>(value: T)"
+        val calls = "fun f(): Int { val a: Int = Just<Int>(1) val b: Int = Just<Int>(1) return Just(1) }"
+        val message = "Just expects 0 type arguments, got 1"
+        val function = "$maybe\nfun Just(x: Int): Int { return x }\n$calls"
+        // Both equal calls are reported, each at its own place.
+        val starts = Regex("Just<Int>").findAll(function).map { it.range.first }.toList()
+        assertErrors(function, message to "Just<Int>(1)", message to "Just<Int>(1)", starts = starts)
+
+        // The function does not accept a String, so the variant is selected.
+        buildTypes("$maybe\nfun Just(x: Int): Int { return x }\nfun f(): Unit { val m: M<String> = Just<String>(\"a\") }")
+            .getOrElse { error("${it.errors}") }
+
+        // Both specializations of a template contain the call, which is still written once.
+        val template = "$maybe\nfun Just(x: Int): Int { return x }\nfun t<T>(x: T): Int { return Just<Int>(1) }\n" +
+            "fun f(): Int { return t(1) + t(2L) }"
+        assertErrors(template, message to "Just<Int>(1)")
+    }
+
+    @Test
+    fun explicitArgumentsBelongToTheSelectedConstructor() {
+        val types = "type M<T> = Nope | Just<T>(value: T)\ntype S = Empty | Just(value: Int)"
+        assertErrors(
+            "$types\nfun f(): S { return Just<String>(1) }",
+            "Just expects 0 type arguments, got 1" to "Just<String>(1)",
+        )
+        buildTypes("$types\nfun f(): M<String> { return Just<String>(\"ok\") }")
+            .getOrElse { error("${it.errors}") }
+    }
+
+    @Test
+    fun overloadsOfAnExternalFunctionTakeNoArguments() {
+        val call = "doubleToString<Double>(1.0)"
+        assertErrors("fun f(): String { return $call }", "doubleToString expects 0 type arguments, got 1" to call)
+        buildTypes("fun f(): String { return doubleToString(1.0) }").getOrElse { error("${it.errors}") }
+    }
+
+    @Test
+    fun unknownFunctionIsLeftToTheAnalyzer() {
+        val error = assertThrows<IllegalStateException> { buildTypes("fun f(): Int { return missing<Int>(1) }") }
+        assertTrue("FUNCTION_NOT_FOUND" in error.message!!, error.message)
+    }
+
+    @Test
+    fun errorsOfEveryPlaceAreInSourceOrderWithinAFile() {
+        assertErrors(
+            "fun f(a: Box): Int<Long> { return 1 }\n$box\nval g: Box[2]\ntype H(b: Box)",
+            "Box expects 1 type arguments, got 0" to "a: Box",
+            "Int expects 0 type arguments, got 1" to "Int<Long>",
+            "Box expects 1 type arguments, got 0" to "val g: Box[2]",
+            "Box expects 1 type arguments, got 0" to "b: Box",
+        )
+    }
+
+    @Test
+    fun typeParameterOfASignatureHidesAType() {
+        buildTypes("$box\nfun id<Box>(x: Box): Box { val y: Box = x return y }\nfun f(): Int { return id(1) }\ntypeclass C<Box> { fun m(x: Box): Box }")
+            .getOrElse { error("${it.errors}") }
     }
 
     @Test
@@ -78,6 +238,10 @@ class TypeArgumentCountTest {
             "type Holder(b: Box)\nfun f(): Ghost {}",
             "type Holder(b: Box)\nfun f(a: Ghost): Phantom {}",
             "type Holder(b: Box)\ntypeclass C<T> {}\ninstance C<Array<Ghost, Int>> {}",
+            "typeclass C<T> {}\ninstance C<Array<Int, Long>> {}\nfun f(g: Ghost): Unit {}",
+            "fun id<T>(x: T): T { return x }\nfun f(): Int { return id<Ghost>(1) }",
+            "fun id<T>(x: T): T { return x }\nfun f(): Int { return id<Int, Ghost>(1) }",
+            "fun f(b: Box): Int { return f<Box<Ghost>>(b) }",
             "type Holder(b: Box)\nval g: Ghost = 1",
             "type Holder(b: Box)\ntypeclass C<T> { fun f(x: T, g: Ghost): Int }",
             "type Holder(b: Box)\nfun f(): Unit { if (true) { while (true) { val g: Ghost = 1 } } }",
@@ -92,24 +256,26 @@ class TypeArgumentCountTest {
     fun resolutionMessagesMatchTheLegacyRoute() {
         for (source in listOf("type W<T>(x: T<Int>)", "type W(g: Ghost)", "fun f(a: Ghost): Phantom {}")) {
             val legacy = prepareSession(source).swap().getOrElse { error("Accepted $source") }
-            assertEquals(legacy, listOf(checkTypeArguments(parseProgram(source)).swap().getOrElse { error("$it") }.message), source)
+            assertEquals(legacy, listOf(checkTypeArguments(parseProgram(source), emptySet()).swap().getOrElse { error("$it") }.message), source)
         }
     }
 
     @Test
-    fun wrongCountElsewhereDoesNotHideAFieldError() {
-        for (rest in listOf(
-            "fun f(a: Array<Int, Long>): Unit {}",
-            "fun f(): Array {}",
-            "val g: Array<Int, Long> = 1",
-            "typeclass C<T> {}\ninstance C<Array<Int, Long>> {}",
-            "fun f(): Unit { if (true) { val a: Array<Int, Long> = 1 } }",
-        )) {
-            assertErrors("$box\ntype H(b: Box)\n$rest", "Box expects 1 type arguments, got 0" to "b: Box")
-        }
+    fun errorsOfFieldsAndOtherPlacesAreReportedTogether() {
+        for ((rest, place) in listOf(
+            "fun f(a: Array<Int, Long>): Unit {}" to "a: Array<Int, Long>",
+            "fun f(): Array<Int, Long> {}" to "Array<Int, Long>",
+            "val g: Array<Int, Long> = 1" to "val g: Array<Int, Long> = 1",
+            "typeclass C<T> {}\ninstance C<Array<Int, Long>> {}" to "C<Array<Int, Long>>",
+            "fun f(): Unit { if (true) { val a: Array<Int, Long> = 1 } }" to "val a: Array<Int, Long> = 1",
+        )) assertErrors(
+            "$box\ntype H(b: Box)\n$rest",
+            "Box expects 1 type arguments, got 0" to "b: Box",
+            "Array expects 1 type arguments, got 2" to place,
+        )
     }
 
-    private fun assertErrors(source: String, vararg expected: Pair<String, String>) {
+    private fun assertErrors(source: String, vararg expected: Pair<String, String>, starts: List<Int>? = null) {
         val failure = buildTypes(source).swap().getOrElse { error("Accepted $source: $it") }
         val actual = failure.errors.map { error ->
             assertEquals(TYPE_ARGUMENT_COUNT_MISMATCH, error.category)
@@ -119,5 +285,6 @@ class TypeArgumentCountTest {
             error.message to source.substring(span.start.offset, span.end.offset)
         }
         assertEquals(expected.toList(), actual, source)
+        if (starts != null) assertEquals(starts, failure.errors.map { (it.origin as NodeOrigin.Source).span.start.offset })
     }
 }

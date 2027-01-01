@@ -12,6 +12,8 @@ import org.nnezh.lexer.SourceRange
  * [forHeader] belongs to `for`, whose desugared content keeps the two bounds and the body as written.
  * [unitValue] belongs to an explicit return without an expression node. It is the `Unit` token,
  * or the empty range right after `return` when nothing follows it.
+ * [writtenType] is the result type of a function or a typeclass method, null when it is omitted.
+ * For an instance it is the whole header type, such as `Show<Int>`.
  * [synthetic] marks a node that the compiler added. Its [range] is the construct that caused it.
  * [file] identifies the input given to [AbstractSyntaxTreeBuilder]. It also applies to [fields] and to
  * the operator of this node. Null when the input was not named.
@@ -23,6 +25,7 @@ data class NodeLocation(
     val fields: Map<String, NodeLocation> = emptyMap(),
     val forHeader: ForHeaderLocation? = null,
     val unitValue: SourceRange? = null,
+    val writtenType: SourceRange? = null,
     val synthetic: Boolean = false,
     val file: String? = null,
 )
@@ -50,8 +53,9 @@ internal fun <T : LocatedASTNode> T.at(
     fields: Map<String, NodeLocation> = emptyMap(),
     forHeader: ForHeaderLocation? = null,
     unitValue: SourceRange? = null,
+    writtenType: SourceRange? = null,
 ): T = apply {
-    location = range?.let { NodeLocation(it, nameRange, initializer, fields, forHeader, unitValue) }
+    location = range?.let { NodeLocation(it, nameRange, initializer, fields, forHeader, unitValue, writtenType) }
 }
 
 internal fun <T : LocatedASTNode> T.atLocationOf(node: ASTNode): T = apply { location = node.location }

@@ -27,6 +27,7 @@ internal fun prepareSession(
 internal fun prepareSession(
     r0: ProgramRoot,
     externals: List<ExternalFunctionSpec> = ExternalFunctionSpecs.specs,
+    providers: List<String> = externals.map { RUNTIME },
 ): Either<List<String>, FrontendSession> = either {
     val c0 = ProgramContextCollector(externals).collect(r0)
     val r1 = ProgramTypeResolver(c0).resolve(r0).mapLeft { listOf(it.message) }.bind()
@@ -37,13 +38,14 @@ internal fun prepareSession(
     val analysis = SemanticAnalyzer(c2).analyzeWithResult(r3)
         .mapLeft { errors -> errors.map { SemanticDiagnosticFormatter().format(it) } }
         .bind()
-    FrontendSession(r3, c2, analysis, typeParameterCounts(r0.types))
+    FrontendSession(r3, c2, analysis, providers, ExplicitCalls(r0))
 }
 
 internal fun session(source: String): FrontendSession = prepareSession(source).getOrElse { error("$it") }
 
 internal const val USER_FILE = "user.bred"
 internal const val LIBRARY_FILE = "library.bred"
+internal const val RUNTIME = "runtime"
 
 /** Produces R0. */
 internal fun parseProgram(source: String, library: String? = null): ProgramRoot {
@@ -51,14 +53,22 @@ internal fun parseProgram(source: String, library: String? = null): ProgramRoot 
     return library?.let { merge(parse(it, LIBRARY_FILE), user) } ?: user
 }
 
-/** The route to type definitions: R0 is checked first, then the prepared session is projected. */
-internal fun buildTypes(source: String, library: String? = null): Either<FrontendResult.Failure, List<TypeDefinition>> {
+/** The route to declarations: R0 is checked first, then the prepared session is projected. */
+internal fun buildDeclarations(
+    source: String,
+    library: String? = null,
+    externals: List<ExternalFunctionSpec> = ExternalFunctionSpecs.specs,
+    providers: List<String> = externals.map { RUNTIME },
+): Either<FrontendResult.Failure, ConcreteDeclarations> {
     val r0 = parseProgram(source, library)
-    val errors = checkTypeArguments(r0).getOrElse { error(it.message) }
+    val errors = checkTypeArguments(r0, externals.map { it.name }.toSet()).getOrElse { error(it.message) }
     if (errors.isNotEmpty()) return FrontendResult.Failure(NonEmpty(errors), emptyList()).left()
-    val session = prepareSession(r0).getOrElse { error("$it") }
-    return TypedASTBuilder(session).buildTypes().mapLeft { FrontendResult.Failure(it, emptyList()) }
+    val session = prepareSession(r0, externals, providers).getOrElse { error("$it") }
+    return TypedASTBuilder(session).buildDeclarations().mapLeft { FrontendResult.Failure(it, emptyList()) }
 }
+
+internal fun buildTypes(source: String, library: String? = null): Either<FrontendResult.Failure, List<TypeDefinition>> =
+    buildDeclarations(source, library).map { it.types }
 
 private fun parse(source: String, file: String): ProgramRoot {
     val tokens = Lexer(source).tokenize().getOrElse { error("lexer: $it") }

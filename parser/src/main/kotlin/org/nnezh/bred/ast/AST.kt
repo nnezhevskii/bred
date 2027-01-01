@@ -143,7 +143,7 @@ data class TypeClassMethodDeclAstNode @JvmOverloads constructor(
     val arguments: List<FunctionArgument>,
     val result: TypeSign,
     val hasExplicitResult: Boolean = true,
-) : ASTNode {
+) : LocatedASTNode() {
     // Keep the original copy and copy$default JVM descriptors. Only plain Unit can stay implicit.
     fun copy(
         name: String = this.name,
@@ -159,4 +159,4 @@ data class InstanceDeclAstNode(
     val typeClassName: String,
     val type: TypeSign,
     val methods: List<FunctionDeclAstNode>,
-) : ASTNode
+) : LocatedASTNode()

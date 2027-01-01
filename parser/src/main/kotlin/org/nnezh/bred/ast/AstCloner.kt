@@ -248,7 +248,7 @@ object AstCloner {
         node.copy(
             arguments = node.arguments.map { cloneFunctionArgument(it, replacement) },
             result = cloneTypeSign(node.result, if (node.hasExplicitResult) replacement else null),
-        )
+        ).atLocationOf(node)
 
     private fun cloneInstance(
         node: InstanceDeclAstNode,
@@ -258,7 +258,7 @@ object AstCloner {
             typeClassName = node.typeClassName,
             type = cloneTypeSign(node.type, replacement),
             methods = node.methods.map { cloneFunction(it, replacement) },
-        )
+        ).atLocationOf(node)
 
     fun cloneTypeSign(node: TypeSign): TypeSign = cloneTypeSign(node, null)
 

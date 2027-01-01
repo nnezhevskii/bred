@@ -15,6 +15,7 @@ import org.nnezh.bred.ast.match
 import org.nnezh.bred.ast.parseWith
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
+import org.nnezh.lexer.SourceRange
 import org.nnezh.lexer.Token
 
 class FunctionParser(
@@ -29,11 +30,13 @@ class FunctionParser(
         val genericParams = with(typeSignParser) { parseGenericParams(context) }
         val arguments = with(typeSignParser) { parseArguments(context) }
 
+        var resultRange: SourceRange? = null
         val resultType = when (val token = context.top()) {
             is Token.Punctuation.LBrace -> TypeRef(TypeNames.UNIT)
             is Token.Punctuation.Colon -> {
                 context.consumeToken()
-                with(typeSignParser) { parse(context) }
+                val resultStart = context.start()
+                with(typeSignParser) { parse(context) }.also { resultRange = context.rangeFrom(resultStart) }
             }
             is Token.Identifier -> {
                 raise(ASTError("Expected ':' before return type but got ${token.lexeme} at ${token.position}"))
@@ -48,6 +51,6 @@ class FunctionParser(
         }
 
         return FunctionDeclAstNode(name.lexeme, genericParams, arguments, resultType, BlockAstNode(finalBlockStatements).atLocationOf(block))
-            .at(context.rangeFrom(start), nameRange = name.range)
+            .at(context.rangeFrom(start), nameRange = name.range, writtenType = resultRange)
     }
 }

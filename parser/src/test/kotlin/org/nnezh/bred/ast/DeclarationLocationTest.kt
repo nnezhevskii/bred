@@ -45,6 +45,25 @@ class DeclarationLocationTest {
     }
 
     @Test
+    fun resultTypesAndInstanceHeaders() {
+        val text = "typeclass C<T> { fun m(x: T): Array<T> fun n(x: T) } " +
+            "instance C< Array<Int> > { fun m(x: Array<Int>): Array<Array<Int>> { return x } } fun f() { }"
+        val source = LocatedSource(text)
+        val (m, n) = source.root.typeClasses.single().methods
+        source.assertNamed(17, "fun m(x: T): Array<T>", 21, "m", m)
+        source.assertAt(30, "Array<T>", m.location!!.writtenType)
+        source.assertNamed(39, "fun n(x: T)", 43, "n", n)
+        assertNull(n.location!!.writtenType)
+
+        val instance = source.root.instances.single()
+        source.assertNode(53, text.substring(53, text.indexOf(" fun f()")), instance)
+        source.assertAt(62, "C< Array<Int> >", instance.location!!.writtenType)
+        val method = instance.methods.single()
+        source.assertAt(text.indexOf("Array<Array<Int>>"), "Array<Array<Int>>", method.location!!.writtenType)
+        assertNull(source.root.functions.single().location!!.writtenType)
+    }
+
+    @Test
     fun productTypesAndFields() {
         val source = LocatedSource("type mut Pair<T>(left: T, right: Array<Int>) type Empty()")
         val (pair, empty) = source.root.types

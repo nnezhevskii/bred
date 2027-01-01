@@ -3,28 +3,100 @@ package org.nnezh.frontend
 import arrow.core.Either
 import arrow.core.left
 import arrow.core.right
+import org.nnezh.bred.ast.ASTNode
 import org.nnezh.bred.ast.DeclareProductTypeASTNode
 import org.nnezh.bred.ast.DeclareSumTypeASTNode
 import org.nnezh.bred.ast.DeclareTypeASTNode
+import org.nnezh.bred.ast.FunctionDeclAstNode
+import org.nnezh.bred.common.CallTargetKind
+import org.nnezh.bred.common.SymbolId
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.typedast.*
 
-/** Builds the typed program of one session. So far it covers the type definitions. Use once. */
+/** A concrete function without its body, which is built only after every signature exists. */
+internal class FunctionHeader(val symbol: FunctionSymbol, val parameters: List<VariableSymbol>, val origin: NodeOrigin)
+
+/** Everything that bodies can refer to except globals, in the order of R3 and of the external profile. */
+internal class ConcreteDeclarations(
+    val types: List<TypeDefinition>,
+    val functions: List<FunctionHeader>,
+    val externals: List<ExternalFunction>,
+)
+
+/** Builds the typed program of one session. So far it covers the declarations without bodies. Use once. */
 internal class TypedASTBuilder(private val session: FrontendSession) {
     private val context = session.context
     private val ids = SymbolIds()
     private val registered = linkedMapOf<String, RegisteredType>()
+    private val variables = hashMapOf<SymbolId, VariableSymbol>()
 
-    /** Every concrete product and sum of R3 in its order, or the source errors that prevent a definition. */
-    fun buildTypes(): Either<NonEmpty<Diagnostic>, List<TypeDefinition>> {
-        val types = session.root.types
-        // A signature or a body can request a specialization with wrong arguments, such as Box<Box>.
-        val counts = session.typeParameterCounts + typeParameterCounts(types)
-        val errors = types.flatMap { it.typeArgumentErrors(counts) }
+    /** The concrete declarations, or the source errors that prevent them. */
+    fun buildDeclarations(): Either<NonEmpty<Diagnostic>, ConcreteDeclarations> {
+        val errors = selectedCallErrors()
         if (errors.isNotEmpty()) return NonEmpty(errors).left()
 
-        types.forEach(::register)
-        return registered.values.map(::define).right()
+        session.root.types.forEach(::register)
+        return ConcreteDeclarations(
+            registered.values.map(::define),
+            session.root.functions.map(::declare),
+            declareExternals(),
+        ).right()
+    }
+
+    /** The symbol of the declaration that the analyzer bound to this node. */
+    fun variable(node: ASTNode): VariableSymbol {
+        val id = checkNotNull(session.analysis.resolvedSymbols[node]) { "No resolved symbol for ${node::class.simpleName}" }
+        return checkNotNull(variables[id]) { "No declaration for ${id.debugName}" }
+    }
+
+    /**
+     * A specialized variant keeps its name. Analysis can select a concrete function or a constructor
+     * of another type with that name instead. Both take zero type arguments.
+     */
+    private fun selectedCallErrors(): List<Diagnostic> {
+        val explicit = session.explicitCalls
+        val invalid = session.analysis.resolvedCalls.entries.mapNotNullTo(mutableSetOf()) { (call, target) ->
+            val written = explicit.byPlace[call.place] ?: return@mapNotNullTo null
+            val concrete = when (target.kind) {
+                CallTargetKind.FUNCTION -> target.signature.name == written.name
+                CallTargetKind.PRODUCT_CONSTRUCTOR, CallTargetKind.SUM_CONSTRUCTOR ->
+                    target.signature.resultType.name in explicit.concreteOwners
+            }
+            call.place.takeIf { concrete }
+        }
+        // A template can produce several calls at one source location.
+        return explicit.byPlace.filterKeys { it in invalid }.values
+            .map { typeArgumentCountMismatch(it.name, setOf(0), it.typeArguments.size, it.place.construct()) }
+            .inSourceOrder()
+    }
+
+    private fun declare(node: FunctionDeclAstNode): FunctionHeader {
+        val origin = node.place.declaredName()
+        val parameters = node.arguments.map { argument ->
+            val type = valueType(argument.type).let { if (argument.isArray) ArrayType(it) else it }
+            val place = argument.place.declaredName()
+            VariableSymbol(ids.nextVariableId(), argument.name, type, false, VariableKind.PARAMETER, place).also {
+                val id = checkNotNull(session.analysis.resolvedSymbols[argument]) { "No resolved symbol for ${argument.name}" }
+                check(variables.put(id, it) == null) { "Two declarations share the symbol of ${argument.name}" }
+            }
+        }
+        val symbol = FunctionSymbol(
+            ids.nextFunctionId(), node.name, parameters.map { it.type }, valueType(node.result), origin,
+        )
+        return FunctionHeader(symbol, parameters, node.place.construct())
+    }
+
+    private fun declareExternals(): List<ExternalFunction> {
+        val signatures = context.externFunctionSignatures
+        check(signatures.size == session.externalProviders.size) { "Every external function needs a provider" }
+        return signatures.zip(session.externalProviders) { signature, provider ->
+            val origin = NodeOrigin.External(provider)
+            val parameterTypes = signature.args.map(::valueType)
+            ExternalFunction(
+                FunctionSymbol(ids.nextFunctionId(), signature.name, parameterTypes, valueType(signature.resultType), origin),
+                origin,
+            )
+        }
     }
 
     // Fields can refer to any type and need their owner, so all symbols and variant IDs come first.

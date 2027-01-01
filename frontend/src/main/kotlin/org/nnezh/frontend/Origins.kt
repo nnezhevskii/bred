@@ -19,6 +19,10 @@ internal fun NodeLocation.construct(): NodeOrigin = NodeOrigin.Source(span(range
 internal fun NodeLocation.declaredName(): NodeOrigin =
     NodeOrigin.Source(span(checkNotNull(nameRange) { "No name recorded at $range" }))
 
+/** The type recorded apart from the construct: a result or the header of an instance. */
+internal fun NodeLocation.writtenType(): NodeOrigin =
+    NodeOrigin.Source(span(checkNotNull(writtenType) { "No type recorded at $range" }))
+
 /** For a declaration without a token of its own, caused by this construct. */
 internal fun NodeLocation.generated(): NodeOrigin = NodeOrigin.Synthetic(span(range))
 
