@@ -7,23 +7,28 @@ import org.nnezh.bred.ast.ExpressionASTNode
 import org.nnezh.bred.ast.Parser
 import org.nnezh.bred.ast.ReturnFunctionStatementAstNode
 import org.nnezh.bred.ast.TokensContext
+import org.nnezh.bred.ast.at
 import org.nnezh.bred.ast.match
 import org.nnezh.bred.ast.parseWith
+import org.nnezh.lexer.SourceRange
 import org.nnezh.lexer.Token
 
 class ReturnValueParser(
     private val expressionParser: Parser<ExpressionASTNode>
 ): Parser<ReturnFunctionStatementAstNode> {
     override fun Raise<ASTError>.parse(context: TokensContext): ReturnFunctionStatementAstNode {
-        match<Token.Keyword.Return>(context.consumeToken()) { AstErrorFactory.buildError("return", it) }
+        val start = context.start()
+        val keyword = match<Token.Keyword.Return>(context.consumeToken()) { AstErrorFactory.buildError("return", it) }
         if (context.top() is Token.Identifier && (context.top() as Token.Identifier).lexeme == "Unit") {
-            context.consumeToken()
-            return ReturnFunctionStatementAstNode(null, true)
+            val unit = context.consumeToken()
+            return ReturnFunctionStatementAstNode(null, true).at(context.rangeFrom(start), unitValue = unit.range)
         } else if (context.top() is Token.Punctuation.RBrace) {
+            val end = keyword.range?.end
             return ReturnFunctionStatementAstNode(null, true)
+                .at(context.rangeFrom(start), unitValue = end?.let { SourceRange(it, it) })
         } else if (context.endOfInput) {
             raise(AstErrorFactory.unexpectedEOF(context.top()))
         }
-        return ReturnFunctionStatementAstNode(parseWith(expressionParser, context), true)
+        return ReturnFunctionStatementAstNode(parseWith(expressionParser, context), true).at(context.rangeFrom(start))
     }
 }

@@ -23,24 +23,24 @@ data class DeclareProductTypeASTNode(
     val isMutable: Boolean,
     val fields: Map<String, TypeSign>,
     override val genericParams: List<GenericParam> = listOf(), // TODO: support it later
-) : DeclareTypeASTNode
+) : LocatedASTNode(), DeclareTypeASTNode
 
 data class DeclareSumTypeASTNode(
     override val name: String,
     override val genericParams: List<GenericParam>,
     val variants: List<SumTypeVariantASTNode>,
-) : DeclareTypeASTNode
+) : LocatedASTNode(), DeclareTypeASTNode
 
 data class SumTypeVariantASTNode(
     val name: String,
     val typeArguments: List<TypeSign> = emptyList(),
     val fields: List<SumTypeVariantFieldASTNode> = emptyList(),
-) : ASTNode
+) : LocatedASTNode()
 
 data class SumTypeVariantFieldASTNode(
     val name: String,
     val type: TypeSign,
-) : ASTNode
+) : LocatedASTNode()
 
 
 
@@ -52,7 +52,7 @@ data class FunctionDeclAstNode(
     val arguments: List<FunctionArgument>,
     val result: TypeSign,
     val body: BlockAstNode,
-) : ASTNode
+) : LocatedASTNode()
 
 data class GenericParam(val name: String, val constraints: List<String>)
 data class FunctionArgument(
@@ -60,14 +60,14 @@ data class FunctionArgument(
     val type: TypeSign,
     val isArray: Boolean = false,
     val namePosition: Position? = null,
-): ASTNode
+): LocatedASTNode()
 
-data class BlockAstNode(val statements: List<StatementAstNode>) : StatementAstNode
+data class BlockAstNode(val statements: List<StatementAstNode>) : LocatedASTNode(), StatementAstNode
 
 data class WhenBranchAstNode(
     val condition: ExpressionASTNode?,
     val bodyBlock: BlockAstNode,
-) : ASTNode
+) : LocatedASTNode()
 
 sealed interface StatementAstNode : ASTNode
 
@@ -78,7 +78,7 @@ data class ScalarVariableInitializationASTNode(
     val type: TypeSign,
     val expression: ExpressionASTNode,
     val isMutable: Boolean,
-) : DeclareVariableASTNode
+) : LocatedASTNode(), DeclareVariableASTNode
 
 data class DeclareGlobalVariableASTNode(
     val name: String,
@@ -86,7 +86,7 @@ data class DeclareGlobalVariableASTNode(
     val expression: ExpressionASTNode? = null,
     val isMutable: Boolean = false,
     val size: Int? = null,
-) : ASTNode
+) : LocatedASTNode()
 
 data class ArrayDeclarationASTNode(
     val name: String,
@@ -94,7 +94,7 @@ data class ArrayDeclarationASTNode(
     val size: Int,
     val expression: ExpressionASTNode?,
     val isMutable: Boolean,
-) : DeclareVariableASTNode
+) : LocatedASTNode(), DeclareVariableASTNode
 
 enum class AssignmentOrigin { SOURCE, FOR_INCREMENT }
 
@@ -102,7 +102,7 @@ data class AssignmentStatementAstNode(
     val lValue: ExpressionASTNode,
     val rValue: ExpressionASTNode,
     val origin: AssignmentOrigin = AssignmentOrigin.SOURCE,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class CallFunctionStatementAstNode(
     val expression: ExpressionASTNode,
@@ -111,26 +111,26 @@ data class CallFunctionStatementAstNode(
 data class ReturnFunctionStatementAstNode(
     val expression: ExpressionASTNode?,
     val explicit: Boolean,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class IfStatementAstNode(
     val condition: ExpressionASTNode,
     val thenBlock: BlockAstNode,
     val elseBlock: BlockAstNode?,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class WhileStatementAstNode(
     val condition: ExpressionASTNode,
     val bodyBlock: BlockAstNode,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class ForStatementAstNode(
     val desugaredContent: BlockAstNode,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class WhenStatementAstNode(
     val expression: WhenExpressionASTNode,
-) : StatementAstNode
+) : LocatedASTNode(), StatementAstNode
 
 data class TypeClassDeclAstNode(
     val name: String,

@@ -10,7 +10,8 @@ class AbstractSyntaxTreeBuilder(
 ) {
     private val programParser = factory.programParser()
 
-    fun build(tokens: List<Token>): Either<ASTError, ASTNode> = either {
-        parseWith(programParser, TokensContext(tokens))
+    /** [file] identifies the source in the place of every node. Needed when several inputs are merged. */
+    fun build(tokens: List<Token>, file: String? = null): Either<ASTError, ASTNode> = either {
+        parseWith(programParser, TokensContext(tokens)).also { if (file != null) it.assignFile(file) }
     }
 }

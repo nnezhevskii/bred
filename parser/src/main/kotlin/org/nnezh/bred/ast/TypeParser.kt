@@ -3,12 +3,14 @@ package org.nnezh.bred.ast
 import arrow.core.raise.Raise
 import org.nnezh.bred.ast.parsers.TypeSignParser
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.lexer.SourcePoint
 import org.nnezh.lexer.Token
 
 class TypeParser(
     private val typeSignParser: TypeSignParser,
 ) : Parser<DeclareTypeASTNode> {
     override fun Raise<ASTError>.parse(context: TokensContext): DeclareTypeASTNode {
+        val start = context.start()
         match<Token.Keyword.Type>(context.consumeToken()) { AstErrorFactory.buildError("type", it) }
 
         var isMutable = false
@@ -22,13 +24,13 @@ class TypeParser(
         val genericParams = parseTypeGenericParams(context)
         return when (context.top()) {
             is Token.Punctuation.LParen -> {
-                parseProductType(context, name.lexeme, isMutable, genericParams)
+                parseProductType(context, name, isMutable, genericParams, start)
             }
             is Token.Operator.Assign -> {
                 if (isMutable) {
                     raise(ASTError("Sum type ${name.lexeme} cannot be declared with mut"))
                 }
-                parseSumType(context, name.lexeme, genericParams)
+                parseSumType(context, name, genericParams, start)
             }
             else -> raise(AstErrorFactory.buildError("'(' or '='", context.top()))
         }
@@ -36,13 +38,15 @@ class TypeParser(
 
     private fun Raise<ASTError>.parseProductType(
         context: TokensContext,
-        typeName: String,
+        typeName: Token.Identifier,
         isMutable: Boolean,
         genericParams: List<GenericParam>,
+        start: SourcePoint?,
     ): DeclareProductTypeASTNode {
         match<Token.Punctuation.LParen>(context.consumeToken()) { AstErrorFactory.buildError("(", it) }
 
         val fields: MutableMap<String, TypeSign> = mutableMapOf()
+        val fieldLocations = mutableMapOf<String, NodeLocation>()
 
         while (true) {
 
@@ -59,6 +63,7 @@ class TypeParser(
                 raise(ASTError("${name.lexeme} is not unique field for ${name.lexeme}"))
             }
             fields[name.lexeme] = type
+            context.rangeFrom(name.range?.start)?.let { fieldLocations[name.lexeme] = NodeLocation(it, name.range) }
 
             if (context.top() is Token.Punctuation.Comma) {
                 context.consumeToken()
@@ -72,17 +77,18 @@ class TypeParser(
         }
 
         return DeclareProductTypeASTNode(
-            typeName,
+            typeName.lexeme,
             isMutable,
             fields,
             genericParams,
-        )
+        ).at(context.rangeFrom(start), nameRange = typeName.range, fields = fieldLocations)
     }
 
     private fun Raise<ASTError>.parseSumType(
         context: TokensContext,
-        typeName: String,
+        typeName: Token.Identifier,
         genericParams: List<GenericParam>,
+        start: SourcePoint?,
     ): DeclareSumTypeASTNode {
         match<Token.Operator.Assign>(context.consumeToken()) { AstErrorFactory.buildError("=", it) }
 
@@ -91,7 +97,7 @@ class TypeParser(
         while (true) {
             val variant = parseSumTypeVariant(context)
             if (!variantNames.add(variant.name)) {
-                raise(ASTError("${variant.name} is not unique variant for $typeName"))
+                raise(ASTError("${variant.name} is not unique variant for ${typeName.lexeme}"))
             }
             variants += variant
 
@@ -103,10 +109,10 @@ class TypeParser(
         }
 
         return DeclareSumTypeASTNode(
-            name = typeName,
+            name = typeName.lexeme,
             genericParams = genericParams,
             variants = variants,
-        )
+        ).at(context.rangeFrom(start), nameRange = typeName.range)
     }
 
     private fun Raise<ASTError>.parseSumTypeVariant(context: TokensContext): SumTypeVariantASTNode {
@@ -122,7 +128,7 @@ class TypeParser(
             name = name.lexeme,
             typeArguments = typeArguments,
             fields = fields,
-        )
+        ).at(context.rangeFrom(name.range?.start), nameRange = name.range)
     }
 
     private fun Raise<ASTError>.parseVariantTypeArguments(context: TokensContext): List<TypeSign> {
@@ -167,6 +173,7 @@ class TypeParser(
                 raise(ASTError("${name.lexeme} is not unique field for variant $variantName"))
             }
             fields += SumTypeVariantFieldASTNode(name.lexeme, with(typeSignParser) { parse(context) })
+                .at(context.rangeFrom(name.range?.start), nameRange = name.range)
 
             when (context.top()) {
                 is Token.Punctuation.Comma -> {

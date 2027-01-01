@@ -15,6 +15,7 @@ import org.nnezh.bred.ast.ScalarVariableInitializationASTNode
 import org.nnezh.bred.ast.TokensContext
 import org.nnezh.bred.ast.TypeClassDeclAstNode
 import org.nnezh.bred.ast.TypeParser
+import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.ast.parseWith
 import org.nnezh.lexer.Token
 
@@ -59,13 +60,13 @@ class ProgramParser(
                 type = type,
                 expression = expression,
                 isMutable = isMutable,
-            )
+            ).atLocationOf(this)
             is ArrayDeclarationASTNode -> DeclareGlobalVariableASTNode(
                 name = name,
                 type = type,
                 expression = expression,
                 isMutable = isMutable,
                 size = size,
-            )
+            ).atLocationOf(this)
         }
 }

@@ -24,36 +24,40 @@ class AbstractSyntaxTreeExpressionParser(
     override fun Raise<ASTError>.parse(context: TokensContext): ExpressionASTNode = parseLogicalOr(context)
 
     private fun Raise<ASTError>.parseLogicalOr(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseLogicalAnd(context)
         while (context.top() is Token.Operator.Or) {
             val op = context.consumeToken() as Token.Operator
             val right = parseLogicalAnd(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseLogicalAnd(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseEquality(context)
         while (context.top() is Token.Operator.And) {
             val op = context.consumeToken() as Token.Operator
             val right = parseEquality(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseEquality(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseComparison(context)
         while (context.top().let { it is Token.Operator.Eq || it is Token.Operator.Neq }) {
             val op = context.consumeToken() as Token.Operator
             val right = parseComparison(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseComparison(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseAdditive(context)
         while (
             context.top().let {
@@ -63,22 +67,24 @@ class AbstractSyntaxTreeExpressionParser(
         ) {
             val op = context.consumeToken() as Token.Operator
             val right = parseAdditive(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseAdditive(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseMultiplicative(context)
         while (context.top().let { it is Token.Operator.Plus || it is Token.Operator.Minus }) {
             val op = context.consumeToken() as Token.Operator
             val right = parseMultiplicative(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseMultiplicative(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         var left = parseUnary(context)
         while (
             context.top().let {
@@ -87,21 +93,22 @@ class AbstractSyntaxTreeExpressionParser(
         ) {
             val op = context.consumeToken() as Token.Operator
             val right = parseUnary(context)
-            left = BinaryExpressionASTNode(left, op.toLocatedBinaryOperator(), right)
+            left = BinaryExpressionASTNode(left, op.locatedBinary(), right).at(context.rangeFrom(start))
         }
         return left
     }
 
     private fun Raise<ASTError>.parseUnary(context: TokensContext): ExpressionASTNode {
+        val start = context.start()
         val token = context.top()
         return if (token is Token.Operator.Minus || token is Token.Operator.Not) {
             val op = context.consumeToken() as Token.Operator
             val magnitude = context.top() as? Token.Literal.IntLiteral
             if (op is Token.Operator.Minus && magnitude?.value == Int.MAX_VALUE.toLong() + 1) {
                 context.consumeToken()
-                return IntLiteralExpressionASTNode(Int.MIN_VALUE)
+                return IntLiteralExpressionASTNode(Int.MIN_VALUE).at(context.rangeFrom(start))
             }
-            UnaryExpressionASTNode(op.toLocatedUnaryOperator(), parseUnary(context))
+            UnaryExpressionASTNode(op.locatedUnary(), parseUnary(context)).at(context.rangeFrom(start))
         } else {
             parsePrimary(context)
         }
@@ -114,32 +121,32 @@ class AbstractSyntaxTreeExpressionParser(
                     raise(ASTError("Int literal out of range: ${token.lexeme} at ${token.position}"))
                 }
                 context.consumeToken()
-                IntLiteralExpressionASTNode(token.value.toInt())
+                IntLiteralExpressionASTNode(token.value.toInt()).at(token.range)
             }
 
             is Token.Literal.LongLiteral -> {
                 context.consumeToken()
-                LongLiteralExpressionASTNode(token.value)
+                LongLiteralExpressionASTNode(token.value).at(token.range)
             }
 
             is Token.Literal.DoubleLiteral -> {
                 context.consumeToken()
-                DoubleLiteralExpressionASTNode(token.value)
+                DoubleLiteralExpressionASTNode(token.value).at(token.range)
             }
 
             is Token.Literal.StringLiteral -> {
                 context.consumeToken()
-                StringLiteralExpressionASTNode(token.value)
+                StringLiteralExpressionASTNode(token.value).at(token.range)
             }
 
             is Token.Keyword.True -> {
                 context.consumeToken()
-                BooleanLiteralExpressionASTNode(true)
+                BooleanLiteralExpressionASTNode(true).at(token.range)
             }
 
             is Token.Keyword.False -> {
                 context.consumeToken()
-                BooleanLiteralExpressionASTNode(false)
+                BooleanLiteralExpressionASTNode(false).at(token.range)
             }
 
             is Token.Keyword.When -> {
@@ -157,7 +164,7 @@ class AbstractSyntaxTreeExpressionParser(
                     }
                     context.top() is Token.Punctuation.LBracket -> parseArrayAccess(token, context)
                     context.top() is Token.Punctuation.Dot -> parseFieldAccessChain(token, context)
-                    else -> VariableExpressionASTNode(token)
+                    else -> VariableExpressionASTNode(token).at(token.range, nameRange = token.range)
                 }
                 if (node is ArrayElementAccessASTNode && context.top() is Token.Punctuation.LParen) {
                     raise(AstErrorFactory.buildError("expression after array access", context.top()))
@@ -192,7 +199,7 @@ class AbstractSyntaxTreeExpressionParser(
                 }
 
                 match<Token.Punctuation.RBracket>(context.consumeToken()) { AstErrorFactory.buildError("]", it) }
-                ArrayInitializationExpressionASTNode(arguments)
+                ArrayInitializationExpressionASTNode(arguments).at(context.rangeFrom(token.range?.start))
             }
 
             else -> raise(AstErrorFactory.expectedExpression(token))
@@ -210,6 +217,7 @@ class AbstractSyntaxTreeExpressionParser(
 
 
         return FieldAccessChainExpressionASTNode(rootName, next)
+            .at(context.rangeFrom(token.range?.start), nameRange = token.range)
     }
 
     private fun Raise<ASTError>.parseArrayAccess(name: Token, context: TokensContext): ArrayElementAccessASTNode {
@@ -217,6 +225,7 @@ class AbstractSyntaxTreeExpressionParser(
         val index = parse(context)
         match<Token.Punctuation.RBracket>(context.consumeToken()) { AstErrorFactory.buildError("]", it) }
         return ArrayElementAccessASTNode(name.lexeme, index)
+            .at(context.rangeFrom(name.range?.start), nameRange = name.range)
     }
 
     private fun isGenericCallSuffix(context: TokensContext): Boolean {
@@ -271,6 +280,7 @@ class AbstractSyntaxTreeExpressionParser(
         if (context.top() is Token.Punctuation.RParen) {
             context.consumeToken()
             return FunctionCallExpressionASTNode(name.lexeme, arguments, typeArguments)
+                .at(context.rangeFrom(name.range?.start), nameRange = name.range)
         }
         while (true) {
             arguments += parse(context)
@@ -284,5 +294,10 @@ class AbstractSyntaxTreeExpressionParser(
             }
         }
         return FunctionCallExpressionASTNode(name.lexeme, arguments, typeArguments)
+            .at(context.rangeFrom(name.range?.start), nameRange = name.range)
     }
+
+    private fun Token.Operator.locatedBinary() = toLocatedBinaryOperator().also { it.range = range }
+
+    private fun Token.Operator.locatedUnary() = toLocatedUnaryOperator().also { it.range = range }
 }

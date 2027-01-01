@@ -9,6 +9,8 @@ import org.nnezh.bred.ast.Parser
 import org.nnezh.bred.ast.ReturnFunctionStatementAstNode
 import org.nnezh.bred.ast.StatementAstNode
 import org.nnezh.bred.ast.TokensContext
+import org.nnezh.bred.ast.at
+import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.ast.match
 import org.nnezh.bred.ast.parseWith
 import org.nnezh.bred.common.TypeNames
@@ -20,6 +22,7 @@ class FunctionParser(
     private val typeSignParser: TypeSignParser = TypeSignParser(),
 ) : Parser<FunctionDeclAstNode> {
     override fun Raise<ASTError>.parse(context: TokensContext): FunctionDeclAstNode {
+        val start = context.start()
         match<Token.Keyword.Fun>(context.consumeToken()) { token -> ASTError("Expected fun but got ${token.lexeme}") }
         val name =
             match<Token.Identifier>(context.consumeToken()) { token -> ASTError("Expected fun name but got ${token.lexeme}") }
@@ -44,6 +47,7 @@ class FunctionParser(
             block.statements
         }
 
-        return FunctionDeclAstNode(name.lexeme, genericParams, arguments, resultType, BlockAstNode(finalBlockStatements))
+        return FunctionDeclAstNode(name.lexeme, genericParams, arguments, resultType, BlockAstNode(finalBlockStatements).atLocationOf(block))
+            .at(context.rangeFrom(start), nameRange = name.range)
     }
 }

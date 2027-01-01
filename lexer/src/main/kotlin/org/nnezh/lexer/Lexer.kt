@@ -32,9 +32,11 @@ class Lexer(private val source: String) {
         while (true) {
             skipWhitespaceAndComments()
             if (isAtEnd()) break
-            tokens += scanToken()
+            val start = currentPoint()
+            tokens += scanToken().also { it.range = SourceRange(start, currentPoint()) }
         }
-        tokens += Token.Eof(currentPosition())
+        val end = currentPoint()
+        tokens += Token.Eof(currentPosition()).also { it.range = SourceRange(end, end) }
         tokens
     }
 
@@ -249,5 +251,7 @@ class Lexer(private val source: String) {
     }
 
     private fun currentPosition(): Position = Position(line, column)
+
+    private fun currentPoint(): SourcePoint = SourcePoint(line, column, index)
     // endregion
 }

@@ -1,6 +1,7 @@
 package org.nnezh.bred.ast
 
 import org.nnezh.lexer.Position
+import org.nnezh.lexer.SourceRange
 import org.nnezh.lexer.Token
 
 enum class BinaryOperator(val lexeme: String) {
@@ -24,6 +25,10 @@ data class LocatedBinaryOperator(
     val position: Position,
 ) {
     val lexeme: String get() = kind.lexeme
+
+    /** Exact place of the operator token. Does not take part in equality. */
+    var range: SourceRange? = null
+        internal set
 }
 
 fun Token.Operator.toLocatedBinaryOperator(): LocatedBinaryOperator = when (this) {

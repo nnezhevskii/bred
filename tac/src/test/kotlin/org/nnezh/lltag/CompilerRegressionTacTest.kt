@@ -12,6 +12,18 @@ import org.nnezh.org.nnezh.compiler.TACCompilerImpl
 
 class CompilerRegressionTacTest {
     @Test
+    fun `for steps keep reporting the position of to`() {
+        val code = TACCompilerImpl().compile("""
+            fun f(n: Int) {
+                for (i in 0 to n) { }
+                for (i in (1) to (n)) { }
+            }
+        """.trimIndent())
+        val steps = code.filterIsInstance<LLTACInstruction>().filter { it.opcode == LLTACOperation.LLTAC_ADD_I32 }
+        assertEquals(listOf("2:17", "3:19"), steps.map { it.location })
+    }
+
+    @Test
     fun `TAC call preserves the selected kind when a function shares a variant name`() {
         val code = TACCompilerImpl().compile("""
             type Flag = Off | On

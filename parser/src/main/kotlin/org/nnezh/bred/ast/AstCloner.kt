@@ -5,7 +5,6 @@ import org.nnezh.bred.common.TypeSign
 import org.nnezh.bred.common.toTypeRef
 import org.nnezh.bred.context.ProgramGlobalContext
 import org.nnezh.lexer.Position
-import org.nnezh.lexer.Token
 
 fun <T : ASTNode> cloneSubtree(node: T): T = AstCloner.cloneSubtree(node)
 
@@ -77,7 +76,7 @@ object AstCloner {
             expression = node.expression?.let { cloneExpression(it, replacement) },
             isMutable = node.isMutable,
             size = node.size,
-        )
+        ).atLocationOf(node)
 
     private fun cloneTypeDeclaration(node: DeclareTypeASTNode): DeclareTypeASTNode {
         return when (node) {
@@ -86,12 +85,12 @@ object AstCloner {
                 isMutable = node.isMutable,
                 fields = node.fields.toMutableMap(),
                 genericParams = node.genericParams.map { cloneGenericParam(it) },
-            )
+            ).atLocationOf(node)
             is DeclareSumTypeASTNode -> DeclareSumTypeASTNode(
                 name = node.name,
                 genericParams = node.genericParams.map { cloneGenericParam(it) },
                 variants = node.variants.map { cloneSumTypeVariant(it, null) },
-            )
+            ).atLocationOf(node)
         }
     }
 
@@ -103,7 +102,7 @@ object AstCloner {
             name = node.name,
             typeArguments = node.typeArguments.map { cloneTypeSign(it, replacement) },
             fields = node.fields.map { cloneSumTypeVariantField(it, replacement) },
-        )
+        ).atLocationOf(node)
 
     private fun cloneSumTypeVariantField(
         node: SumTypeVariantFieldASTNode,
@@ -112,7 +111,7 @@ object AstCloner {
         SumTypeVariantFieldASTNode(
             name = node.name,
             type = cloneTypeSign(node.type, replacement),
-        )
+        ).atLocationOf(node)
 
     private fun cloneFunction(
         node: FunctionDeclAstNode,
@@ -124,13 +123,13 @@ object AstCloner {
             arguments = node.arguments.map { cloneFunctionArgument(it, replacement) },
             result = cloneTypeSign(node.result, replacement),
             body = cloneBlock(node.body, replacement),
-        )
+        ).atLocationOf(node)
 
     private fun cloneBlock(
         node: BlockAstNode,
         replacement: TypeReplacement?,
     ): BlockAstNode =
-        BlockAstNode(node.statements.map { cloneStatement(it, replacement) })
+        BlockAstNode(node.statements.map { cloneStatement(it, replacement) }).atLocationOf(node)
 
     private fun cloneStatement(
         node: StatementAstNode,
@@ -143,41 +142,41 @@ object AstCloner {
                 type = cloneTypeSign(node.type, replacement),
                 expression = cloneExpression(node.expression, replacement),
                 isMutable = node.isMutable,
-            )
+            ).atLocationOf(node)
             is ArrayDeclarationASTNode -> ArrayDeclarationASTNode(
                 name = node.name,
                 type = cloneTypeSign(node.type, replacement),
                 size = node.size,
                 expression = node.expression?.let { cloneExpression(it, replacement) },
                 isMutable = node.isMutable,
-            )
+            ).atLocationOf(node)
             is AssignmentStatementAstNode -> AssignmentStatementAstNode(
                 lValue = cloneExpression(node.lValue, replacement),
                 rValue = cloneExpression(node.rValue, replacement),
                 origin = node.origin,
-            )
+            ).atLocationOf(node)
             is CallFunctionStatementAstNode -> CallFunctionStatementAstNode(
                 expression = cloneExpression(node.expression, replacement),
             )
             is ReturnFunctionStatementAstNode -> ReturnFunctionStatementAstNode(
                 expression = node.expression?.let { cloneExpression(it, replacement) },
                 explicit = node.explicit,
-            )
+            ).atLocationOf(node)
             is IfStatementAstNode -> IfStatementAstNode(
                 condition = cloneExpression(node.condition, replacement),
                 thenBlock = cloneBlock(node.thenBlock, replacement),
                 elseBlock = node.elseBlock?.let { cloneBlock(it, replacement) },
-            )
+            ).atLocationOf(node)
             is WhileStatementAstNode -> WhileStatementAstNode(
                 condition = cloneExpression(node.condition, replacement),
                 bodyBlock = cloneBlock(node.bodyBlock, replacement),
-            )
+            ).atLocationOf(node)
             is ForStatementAstNode -> ForStatementAstNode(
                 desugaredContent = cloneBlock(node.desugaredContent, replacement),
-            )
+            ).atLocationOf(node)
             is WhenStatementAstNode -> WhenStatementAstNode(
                 expression = cloneExpression(node.expression, replacement) as WhenExpressionASTNode,
-            )
+            ).atLocationOf(node)
         }
 
     private fun cloneExpression(
@@ -185,42 +184,42 @@ object AstCloner {
         replacement: TypeReplacement?,
     ): ExpressionASTNode =
         when (node) {
-            is IntLiteralExpressionASTNode -> IntLiteralExpressionASTNode(node.value)
-            is LongLiteralExpressionASTNode -> LongLiteralExpressionASTNode(node.value)
-            is DoubleLiteralExpressionASTNode -> DoubleLiteralExpressionASTNode(node.value)
-            is BooleanLiteralExpressionASTNode -> BooleanLiteralExpressionASTNode(node.value)
-            is StringLiteralExpressionASTNode -> StringLiteralExpressionASTNode(node.value)
+            is IntLiteralExpressionASTNode -> IntLiteralExpressionASTNode(node.value).atLocationOf(node)
+            is LongLiteralExpressionASTNode -> LongLiteralExpressionASTNode(node.value).atLocationOf(node)
+            is DoubleLiteralExpressionASTNode -> DoubleLiteralExpressionASTNode(node.value).atLocationOf(node)
+            is BooleanLiteralExpressionASTNode -> BooleanLiteralExpressionASTNode(node.value).atLocationOf(node)
+            is StringLiteralExpressionASTNode -> StringLiteralExpressionASTNode(node.value).atLocationOf(node)
             is ArrayInitializationExpressionASTNode -> ArrayInitializationExpressionASTNode(
                 args = node.args.map { cloneExpression(it, replacement) },
-            )
-            is VariableExpressionASTNode -> VariableExpressionASTNode(cloneToken(node.token))
+            ).atLocationOf(node)
+            is VariableExpressionASTNode -> VariableExpressionASTNode(node.token).atLocationOf(node)
             is ArrayElementAccessASTNode -> ArrayElementAccessASTNode(
                 name = node.name,
                 index = cloneExpression(node.index, replacement),
-            )
+            ).atLocationOf(node)
             is FunctionCallExpressionASTNode -> FunctionCallExpressionASTNode(
                 name = node.name,
                 arguments = node.arguments.map { cloneExpression(it, replacement) },
                 typeArguments = node.typeArguments.map { cloneTypeSign(it, replacement) },
-            )
+            ).atLocationOf(node)
             is WhenExpressionASTNode -> WhenExpressionASTNode(
                 subject = cloneExpression(node.subject, replacement),
                 branches = node.branches.map { cloneWhenBranch(it, replacement) },
-            )
+            ).atLocationOf(node)
             is BinaryExpressionASTNode -> BinaryExpressionASTNode(
                 left = cloneExpression(node.left, replacement),
                 operator = cloneLocatedBinaryOperator(node.operator),
                 right = cloneExpression(node.right, replacement),
-            )
+            ).atLocationOf(node)
             is UnaryExpressionASTNode -> UnaryExpressionASTNode(
                 operator = cloneLocatedUnaryOperator(node.operator),
                 operand = cloneExpression(node.operand, replacement),
-            )
+            ).atLocationOf(node)
 
             is FieldAccessChainExpressionASTNode -> FieldAccessChainExpressionASTNode(
                 root = node.root,
                 next = node.next?.let { cloneExpression(it, replacement) as FieldAccessChainExpressionASTNode }
-            )
+            ).atLocationOf(node)
         }
 
     private fun cloneWhenBranch(
@@ -230,7 +229,7 @@ object AstCloner {
         WhenBranchAstNode(
             condition = node.condition?.let { cloneExpression(it, replacement) },
             bodyBlock = cloneBlock(node.bodyBlock, replacement),
-        )
+        ).atLocationOf(node)
 
     private fun cloneTypeClass(
         node: TypeClassDeclAstNode,
@@ -303,66 +302,13 @@ object AstCloner {
             type = cloneTypeSign(node.type, replacement),
             isArray = node.isArray,
             namePosition = node.namePosition?.let { clonePosition(it) },
-        )
+        ).atLocationOf(node)
 
     private fun cloneLocatedBinaryOperator(node: LocatedBinaryOperator): LocatedBinaryOperator =
-        LocatedBinaryOperator(node.kind, clonePosition(node.position))
+        LocatedBinaryOperator(node.kind, clonePosition(node.position)).also { it.range = node.range }
 
     private fun cloneLocatedUnaryOperator(node: LocatedUnaryOperator): LocatedUnaryOperator =
-        LocatedUnaryOperator(node.kind, clonePosition(node.position))
-
-    private fun cloneToken(token: Token): Token =
-        when (token) {
-            is Token.Keyword.Fun -> Token.Keyword.Fun(clonePosition(token.position))
-            is Token.Keyword.Val -> Token.Keyword.Val(clonePosition(token.position))
-            is Token.Keyword.Var -> Token.Keyword.Var(clonePosition(token.position))
-            is Token.Keyword.If -> Token.Keyword.If(clonePosition(token.position))
-            is Token.Keyword.Else -> Token.Keyword.Else(clonePosition(token.position))
-            is Token.Keyword.Type -> Token.Keyword.Type(clonePosition(token.position))
-            is Token.Keyword.Return -> Token.Keyword.Return(clonePosition(token.position))
-            is Token.Keyword.While -> Token.Keyword.While(clonePosition(token.position))
-            is Token.Keyword.When -> Token.Keyword.When(clonePosition(token.position))
-            is Token.Keyword.For -> Token.Keyword.For(clonePosition(token.position))
-            is Token.Keyword.To -> Token.Keyword.To(clonePosition(token.position))
-            is Token.Keyword.Mut -> Token.Keyword.Mut(clonePosition(token.position))
-            is Token.Keyword.In -> Token.Keyword.In(clonePosition(token.position))
-            is Token.Keyword.True -> Token.Keyword.True(clonePosition(token.position))
-            is Token.Keyword.False -> Token.Keyword.False(clonePosition(token.position))
-            is Token.Keyword.Typeclass -> Token.Keyword.Typeclass(clonePosition(token.position))
-            is Token.Keyword.Instance -> Token.Keyword.Instance(clonePosition(token.position))
-            is Token.Identifier -> Token.Identifier(token.lexeme, clonePosition(token.position))
-            is Token.Literal.IntLiteral -> Token.Literal.IntLiteral(token.value, token.lexeme, clonePosition(token.position))
-            is Token.Literal.LongLiteral -> Token.Literal.LongLiteral(token.value, token.lexeme, clonePosition(token.position))
-            is Token.Literal.DoubleLiteral -> Token.Literal.DoubleLiteral(token.value, token.lexeme, clonePosition(token.position))
-            is Token.Literal.StringLiteral -> Token.Literal.StringLiteral(token.value, token.lexeme, clonePosition(token.position))
-            is Token.Operator.Plus -> Token.Operator.Plus(clonePosition(token.position))
-            is Token.Operator.Minus -> Token.Operator.Minus(clonePosition(token.position))
-            is Token.Operator.Star -> Token.Operator.Star(clonePosition(token.position))
-            is Token.Operator.Slash -> Token.Operator.Slash(clonePosition(token.position))
-            is Token.Operator.Percent -> Token.Operator.Percent(clonePosition(token.position))
-            is Token.Operator.Assign -> Token.Operator.Assign(clonePosition(token.position))
-            is Token.Operator.Eq -> Token.Operator.Eq(clonePosition(token.position))
-            is Token.Operator.Neq -> Token.Operator.Neq(clonePosition(token.position))
-            is Token.Operator.Lt -> Token.Operator.Lt(clonePosition(token.position))
-            is Token.Operator.Gt -> Token.Operator.Gt(clonePosition(token.position))
-            is Token.Operator.Le -> Token.Operator.Le(clonePosition(token.position))
-            is Token.Operator.Ge -> Token.Operator.Ge(clonePosition(token.position))
-            is Token.Operator.And -> Token.Operator.And(clonePosition(token.position))
-            is Token.Operator.Or -> Token.Operator.Or(clonePosition(token.position))
-            is Token.Operator.Not -> Token.Operator.Not(clonePosition(token.position))
-            is Token.Operator.Arrow -> Token.Operator.Arrow(clonePosition(token.position))
-            is Token.Punctuation.LParen -> Token.Punctuation.LParen(clonePosition(token.position))
-            is Token.Punctuation.RParen -> Token.Punctuation.RParen(clonePosition(token.position))
-            is Token.Punctuation.LBrace -> Token.Punctuation.LBrace(clonePosition(token.position))
-            is Token.Punctuation.RBrace -> Token.Punctuation.RBrace(clonePosition(token.position))
-            is Token.Punctuation.LBracket -> Token.Punctuation.LBracket(clonePosition(token.position))
-            is Token.Punctuation.RBracket -> Token.Punctuation.RBracket(clonePosition(token.position))
-            is Token.Punctuation.Comma -> Token.Punctuation.Comma(clonePosition(token.position))
-            is Token.Punctuation.Colon -> Token.Punctuation.Colon(clonePosition(token.position))
-            is Token.Punctuation.Dot -> Token.Punctuation.Dot(clonePosition(token.position))
-            is Token.Eof -> Token.Eof(clonePosition(token.position))
-            is Token.Punctuation.Pipe -> Token.Punctuation.Pipe(clonePosition(token.position))
-        }
+        LocatedUnaryOperator(node.kind, clonePosition(node.position)).also { it.range = node.range }
 
     private fun clonePosition(position: Position): Position =
         Position(position.line, position.column)

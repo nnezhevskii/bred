@@ -8,6 +8,7 @@ import org.nnezh.bred.ast.StatementAstNode
 import org.nnezh.bred.ast.TokensContext
 import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.ast.WhenStatementAstNode
+import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.ast.parseWith
 import org.nnezh.lexer.Token
 
@@ -42,7 +43,7 @@ class StatementParser(
             is Token.Keyword.If -> parseWith(ifParser, context)
             is Token.Keyword.While -> parseWith(whileParser, context)
             is Token.Keyword.For -> parseWith(forParser, context)
-            is Token.Keyword.When -> WhenStatementAstNode(parseWith(whenParser, context))
+            is Token.Keyword.When -> parseWith(whenParser, context).let { WhenStatementAstNode(it).atLocationOf(it) }
 
             else -> raise(ASTError("Didn't expect ${context.top()} in ${context.top().position}"))
         }

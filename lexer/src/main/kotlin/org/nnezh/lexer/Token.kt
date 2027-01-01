@@ -27,6 +27,13 @@ sealed class Token {
     abstract val lexeme: String
     abstract val position: Position
 
+    /**
+     * Exact place of the lexeme in the source. Set by [Lexer] for every token, including [Eof].
+     * Null for a token built by hand or by `copy`. Does not take part in equality.
+     */
+    var range: SourceRange? = null
+        internal set
+
     // region Keywords
     sealed class Keyword : Token() {
         data class Fun(override val position: Position) : Keyword() {

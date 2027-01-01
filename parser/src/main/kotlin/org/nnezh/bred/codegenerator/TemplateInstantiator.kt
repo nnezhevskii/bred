@@ -39,6 +39,7 @@ import org.nnezh.bred.ast.WhenBranchAstNode
 import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.ast.WhenStatementAstNode
 import org.nnezh.bred.ast.WhileStatementAstNode
+import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.ast.cloneSubtree
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
@@ -95,7 +96,7 @@ class TemplateInstantiator(
 
         val instanceFunctions = root.instances.flatMap { instance ->
             instance.methods.map { method ->
-                cloneSubtree(method).copy(name = mangleFunctionName(method.name, method.arguments, method.result))
+                cloneSubtree(method).copy(name = mangleFunctionName(method.name, method.arguments, method.result)).atLocationOf(method)
             }
         }
 
@@ -134,12 +135,12 @@ class TemplateInstantiator(
         function.copy(
             arguments = function.arguments.map { it.replaceTypes(emptyMap()) },
             result = replaceType(function.result, emptyMap()),
-        )
+        ).atLocationOf(function)
 
     private fun transformConcreteBody(function: FunctionDeclAstNode): FunctionDeclAstNode {
         val scope = Scope(globalScope)
         function.arguments.forEach { scope.bind(it.name, it.scopeType()) }
-        return function.copy(body = transformBlock(function.body, scope, TemplateRewriteContext.empty()))
+        return function.copy(body = transformBlock(function.body, scope, TemplateRewriteContext.empty())).atLocationOf(function)
     }
 
     private fun generateTemplateFunction(
@@ -161,7 +162,7 @@ class TemplateInstantiator(
                 genericParams = emptyList(),
                 arguments = replacedArguments,
                 result = replacedResult,
-            )
+            ).atLocationOf(template)
         }
 
         templatesInProgress.add(key)
@@ -177,7 +178,7 @@ class TemplateInstantiator(
             arguments = replacedArguments,
             result = replacedResult,
             body = body,
-        )
+        ).atLocationOf(template)
         generatedTemplates[key] = generated
         return generated
     }
@@ -188,7 +189,7 @@ class TemplateInstantiator(
         rewriteContext: TemplateRewriteContext,
     ): BlockAstNode {
         val scope = Scope(parentScope)
-        return BlockAstNode(block.statements.map { transformStatement(it, scope, rewriteContext) })
+        return BlockAstNode(block.statements.map { transformStatement(it, scope, rewriteContext) }).atLocationOf(block)
     }
 
     private fun transformStatement(
@@ -203,7 +204,7 @@ class TemplateInstantiator(
                 val transformed = statement.copy(
                     type = replaceType(statement.type, rewriteContext.typeMapping),
                     expression = expression,
-                )
+                ).atLocationOf(statement)
                 scope.bind(transformed.name, transformed.type)
                 transformed
             }
@@ -212,35 +213,35 @@ class TemplateInstantiator(
                 val transformed = statement.copy(
                     type = transformedType,
                     expression = statement.expression?.let { transformExpression(it, scope, rewriteContext) },
-                )
+                ).atLocationOf(statement)
                 scope.bind(transformed.name, transformed.arrayScopeType())
                 transformed
             }
             is AssignmentStatementAstNode -> statement.copy(
                 lValue = transformExpression(statement.lValue, scope, rewriteContext),
                 rValue = transformExpression(statement.rValue, scope, rewriteContext),
-            )
+            ).atLocationOf(statement)
             is CallFunctionStatementAstNode -> statement.copy(
                 expression = transformExpression(statement.expression, scope, rewriteContext),
             )
             is ReturnFunctionStatementAstNode -> statement.copy(
                 expression = statement.expression?.let { transformExpression(it, scope, rewriteContext) },
-            )
+            ).atLocationOf(statement)
             is IfStatementAstNode -> statement.copy(
                 condition = transformExpression(statement.condition, scope, rewriteContext),
                 thenBlock = transformBlock(statement.thenBlock, scope, rewriteContext),
                 elseBlock = statement.elseBlock?.let { transformBlock(it, scope, rewriteContext) },
-            )
+            ).atLocationOf(statement)
             is WhileStatementAstNode -> statement.copy(
                 condition = transformExpression(statement.condition, scope, rewriteContext),
                 bodyBlock = transformBlock(statement.bodyBlock, scope, rewriteContext),
-            )
+            ).atLocationOf(statement)
             is ForStatementAstNode -> statement.copy(
                 desugaredContent = transformBlock(statement.desugaredContent, scope, rewriteContext),
-            )
+            ).atLocationOf(statement)
             is WhenStatementAstNode -> statement.copy(
                 expression = transformExpression(statement.expression, scope, rewriteContext) as WhenExpressionASTNode,
-            )
+            ).atLocationOf(statement)
         }
 
     private fun transformExpression(
@@ -249,31 +250,32 @@ class TemplateInstantiator(
         rewriteContext: TemplateRewriteContext,
     ): ExpressionASTNode =
         when (expression) {
-            is IntLiteralExpressionASTNode -> expression
-            is LongLiteralExpressionASTNode -> expression
-            is DoubleLiteralExpressionASTNode -> expression
-            is BooleanLiteralExpressionASTNode -> expression
-            is StringLiteralExpressionASTNode -> expression
-            is VariableExpressionASTNode -> cloneSubtree(expression)
+            // Analysis facts are keyed by node identity, so specializations must not share nodes.
+            is IntLiteralExpressionASTNode,
+            is LongLiteralExpressionASTNode,
+            is DoubleLiteralExpressionASTNode,
+            is BooleanLiteralExpressionASTNode,
+            is StringLiteralExpressionASTNode,
+            is VariableExpressionASTNode,
+            is FieldAccessChainExpressionASTNode -> cloneSubtree(expression)
             is ArrayInitializationExpressionASTNode -> expression.copy(
                 args = expression.args.map { transformExpression(it, scope, rewriteContext) },
-            )
+            ).atLocationOf(expression)
             is ArrayElementAccessASTNode -> expression.copy(
                 index = transformExpression(expression.index, scope, rewriteContext),
-            )
+            ).atLocationOf(expression)
             is BinaryExpressionASTNode -> expression.copy(
                 left = transformExpression(expression.left, scope, rewriteContext),
                 right = transformExpression(expression.right, scope, rewriteContext),
-            )
+            ).atLocationOf(expression)
             is UnaryExpressionASTNode -> expression.copy(
                 operand = transformExpression(expression.operand, scope, rewriteContext),
-            )
+            ).atLocationOf(expression)
             is FunctionCallExpressionASTNode -> transformCallExpression(expression, scope, rewriteContext)
-            is FieldAccessChainExpressionASTNode -> expression
             is WhenExpressionASTNode -> expression.copy(
                 subject = transformExpression(expression.subject, scope, rewriteContext),
                 branches = expression.branches.map { transformWhenBranch(it, scope, rewriteContext) },
-            )
+            ).atLocationOf(expression)
         }
 
     private fun transformWhenBranch(
@@ -284,7 +286,7 @@ class TemplateInstantiator(
         branch.copy(
             condition = branch.condition?.let { transformExpression(it, scope, rewriteContext) },
             bodyBlock = transformBlock(branch.bodyBlock, scope, rewriteContext),
-        )
+        ).atLocationOf(branch)
 
     private fun transformCallExpression(
         expression: FunctionCallExpressionASTNode,
@@ -297,12 +299,12 @@ class TemplateInstantiator(
         templates[expression.name]?.let { template ->
             val argumentTypes = expression.arguments.map { inferType(it, scope, rewriteContext) }
             val generated = generateTemplateFunction(template, argumentTypes)
-            return FunctionCallExpressionASTNode(generated.name, transformedArguments)
+            return FunctionCallExpressionASTNode(generated.name, transformedArguments).atLocationOf(expression)
         }
 
         specializedConstructorType(expression.name, transformedTypeArguments)?.let { type ->
             val name = if (expression.name in templateTypes) type.name else expression.name
-            return FunctionCallExpressionASTNode(name, transformedArguments)
+            return FunctionCallExpressionASTNode(name, transformedArguments).atLocationOf(expression)
         }
 
         if (expression.name in typeClassMethods) {
@@ -315,7 +317,7 @@ class TemplateInstantiator(
                 return FunctionCallExpressionASTNode(
                     name = mangleFunctionName(method.name, method.arguments, method.result),
                     arguments = transformedArguments,
-                )
+                ).atLocationOf(expression)
             }
         }
 
@@ -323,7 +325,7 @@ class TemplateInstantiator(
             name = expression.name,
             arguments = transformedArguments,
             typeArguments = transformedTypeArguments,
-        )
+        ).atLocationOf(expression)
     }
 
     private fun specializedConstructorType(name: String, typeArguments: List<TypeSign>): TypeSign? {
@@ -650,12 +652,12 @@ class TemplateInstantiator(
                 isMutable = template.isMutable,
                 fields = template.fields.mapValues { (_, type) -> replaceType(type, mapping) },
                 genericParams = emptyList(),
-            )
+            ).atLocationOf(template)
             is DeclareSumTypeASTNode -> DeclareSumTypeASTNode(
                 name = typeName,
                 genericParams = emptyList(),
                 variants = template.variants.map { instantiateSumTypeVariant(it, mapping) },
-            )
+            ).atLocationOf(template)
         }
 
     private fun instantiateSumTypeVariant(
@@ -668,7 +670,7 @@ class TemplateInstantiator(
                 variant.typeArguments.map { replaceType(it, mapping) }
             } else emptyList(),
             fields = variant.fields.map { instantiateSumTypeVariantField(it, mapping) },
-        )
+        ).atLocationOf(variant)
 
     private fun instantiateSumTypeVariantField(
         field: SumTypeVariantFieldASTNode,
@@ -677,10 +679,10 @@ class TemplateInstantiator(
         SumTypeVariantFieldASTNode(
             name = field.name,
             type = replaceType(field.type, mapping),
-        )
+        ).atLocationOf(field)
 
     private fun FunctionArgument.replaceTypes(mapping: Map<String, TypeSign>): FunctionArgument =
-        copy(type = replaceType(type, mapping))
+        copy(type = replaceType(type, mapping)).atLocationOf(this)
 
     private fun FunctionArgument.scopeType(): TypeSign =
         if (isArray) context.arrayOf(type) else type
@@ -723,7 +725,7 @@ class TemplateInstantiator(
         node.copy(
             type = node.type?.let { replaceType(it, rewriteContext.typeMapping) },
             expression = node.expression?.let { transformExpression(it, Scope(), rewriteContext) },
-        )
+        ).atLocationOf(node)
 
     private fun addFunctionOrAbort(
         functions: MutableList<FunctionDeclAstNode>,

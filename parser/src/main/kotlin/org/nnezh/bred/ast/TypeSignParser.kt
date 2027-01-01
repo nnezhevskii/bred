@@ -6,6 +6,7 @@ import org.nnezh.bred.ast.AstErrorFactory
 import org.nnezh.bred.ast.FunctionArgument
 import org.nnezh.bred.ast.GenericParam
 import org.nnezh.bred.ast.TokensContext
+import org.nnezh.bred.ast.at
 import org.nnezh.bred.ast.match
 import org.nnezh.bred.common.TypeRef
 import org.nnezh.bred.common.TypeSign
@@ -92,6 +93,7 @@ class TypeSignParser {
                 false
             }
             arguments += FunctionArgument(name.lexeme, type, isArray, name.position)
+                .at(context.rangeFrom(name.range?.start), nameRange = name.range)
             when (context.top()) {
                 is Token.Punctuation.Comma -> {
                     context.consumeToken()

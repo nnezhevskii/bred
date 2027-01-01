@@ -42,6 +42,7 @@ import org.nnezh.bred.ast.WhenBranchAstNode
 import org.nnezh.bred.ast.WhenExpressionASTNode
 import org.nnezh.bred.ast.WhenStatementAstNode
 import org.nnezh.bred.ast.WhileStatementAstNode
+import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.common.TypeSign
 
 class ProgramTypeResolver(
@@ -61,11 +62,11 @@ class ProgramTypeResolver(
         when (node) {
             is DeclareProductTypeASTNode -> {
                 val genericScope = context.genericScope(node.genericParams)
-                node.copy(fields = node.fields.mapValues { (_, type) -> resolveType(type, genericScope) })
+                node.copy(fields = node.fields.mapValues { (_, type) -> resolveType(type, genericScope) }).atLocationOf(node)
             }
             is DeclareSumTypeASTNode -> {
                 val genericScope = context.genericScope(node.genericParams)
-                node.copy(variants = node.variants.map { resolveSumTypeVariant(it, genericScope) })
+                node.copy(variants = node.variants.map { resolveSumTypeVariant(it, genericScope) }).atLocationOf(node)
             }
         }
 
@@ -76,18 +77,18 @@ class ProgramTypeResolver(
         node.copy(
             typeArguments = node.typeArguments.map { resolveType(it, genericScope) },
             fields = node.fields.map { resolveSumTypeVariantField(it, genericScope) },
-        )
+        ).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveSumTypeVariantField(
         node: SumTypeVariantFieldASTNode,
         genericScope: Map<String, TypeSign>,
     ): SumTypeVariantFieldASTNode =
-        node.copy(type = resolveType(node.type, genericScope))
+        node.copy(type = resolveType(node.type, genericScope)).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveGlobalVariable(
         node: DeclareGlobalVariableASTNode,
     ): DeclareGlobalVariableASTNode =
-        node.copy(type = node.type?.let { resolveType(it, emptyMap()) })
+        node.copy(type = node.type?.let { resolveType(it, emptyMap()) }).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveFunction(
         node: FunctionDeclAstNode,
@@ -97,19 +98,19 @@ class ProgramTypeResolver(
             arguments = node.arguments.map { resolveFunctionArgument(it, genericScope) },
             result = resolveType(node.result, genericScope),
             body = resolveBlock(node.body, genericScope),
-        )
+        ).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveFunctionArgument(
         node: FunctionArgument,
         genericScope: Map<String, TypeSign>,
     ): FunctionArgument =
-        node.copy(type = resolveType(node.type, genericScope))
+        node.copy(type = resolveType(node.type, genericScope)).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveBlock(
         node: BlockAstNode,
         genericScope: Map<String, TypeSign>,
     ): BlockAstNode =
-        BlockAstNode(node.statements.map { resolveStatement(it, genericScope) })
+        BlockAstNode(node.statements.map { resolveStatement(it, genericScope) }).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveStatement(
         node: StatementAstNode,
@@ -120,32 +121,32 @@ class ProgramTypeResolver(
             is ScalarVariableInitializationASTNode -> node.copy(
                 type = resolveType(node.type, genericScope),
                 expression = resolveExpression(node.expression, genericScope),
-            )
+            ).atLocationOf(node)
             is ArrayDeclarationASTNode -> node.copy(
                 type = resolveType(node.type, genericScope),
                 expression = node.expression?.let { resolveExpression(it, genericScope) },
-            )
+            ).atLocationOf(node)
             is AssignmentStatementAstNode -> node.copy(
                 lValue = resolveExpression(node.lValue, genericScope),
                 rValue = resolveExpression(node.rValue, genericScope),
-            )
+            ).atLocationOf(node)
             is CallFunctionStatementAstNode -> node.copy(expression = resolveExpression(node.expression, genericScope))
             is ReturnFunctionStatementAstNode -> node.copy(
                 expression = node.expression?.let { resolveExpression(it, genericScope) },
-            )
+            ).atLocationOf(node)
             is IfStatementAstNode -> node.copy(
                 condition = resolveExpression(node.condition, genericScope),
                 thenBlock = resolveBlock(node.thenBlock, genericScope),
                 elseBlock = node.elseBlock?.let { resolveBlock(it, genericScope) },
-            )
+            ).atLocationOf(node)
             is WhileStatementAstNode -> node.copy(
                 condition = resolveExpression(node.condition, genericScope),
                 bodyBlock = resolveBlock(node.bodyBlock, genericScope),
-            )
-            is ForStatementAstNode -> node.copy(desugaredContent = resolveBlock(node.desugaredContent, genericScope))
+            ).atLocationOf(node)
+            is ForStatementAstNode -> node.copy(desugaredContent = resolveBlock(node.desugaredContent, genericScope)).atLocationOf(node)
             is WhenStatementAstNode -> node.copy(
                 expression = resolveExpression(node.expression, genericScope) as WhenExpressionASTNode,
-            )
+            ).atLocationOf(node)
         }
 
     private fun Raise<ASTError>.resolveExpression(
@@ -162,20 +163,20 @@ class ProgramTypeResolver(
             is FieldAccessChainExpressionASTNode -> node
             is ArrayInitializationExpressionASTNode -> node.copy(
                 args = node.args.map { resolveExpression(it, genericScope) },
-            )
-            is ArrayElementAccessASTNode -> node.copy(index = resolveExpression(node.index, genericScope))
+            ).atLocationOf(node)
+            is ArrayElementAccessASTNode -> node.copy(index = resolveExpression(node.index, genericScope)).atLocationOf(node)
             is FunctionCallExpressionASTNode -> node.copy(
                 arguments = node.arguments.map { resolveExpression(it, genericScope) },
-            )
+            ).atLocationOf(node)
             is BinaryExpressionASTNode -> node.copy(
                 left = resolveExpression(node.left, genericScope),
                 right = resolveExpression(node.right, genericScope),
-            )
-            is UnaryExpressionASTNode -> node.copy(operand = resolveExpression(node.operand, genericScope))
+            ).atLocationOf(node)
+            is UnaryExpressionASTNode -> node.copy(operand = resolveExpression(node.operand, genericScope)).atLocationOf(node)
             is WhenExpressionASTNode -> node.copy(
                 subject = resolveExpression(node.subject, genericScope),
                 branches = node.branches.map { resolveWhenBranch(it, genericScope) },
-            )
+            ).atLocationOf(node)
         }
 
     private fun Raise<ASTError>.resolveWhenBranch(
@@ -185,7 +186,7 @@ class ProgramTypeResolver(
         node.copy(
             condition = node.condition?.let { resolveExpression(it, genericScope) },
             bodyBlock = resolveBlock(node.bodyBlock, genericScope),
-        )
+        ).atLocationOf(node)
 
     private fun Raise<ASTError>.resolveTypeClass(
         node: TypeClassDeclAstNode,

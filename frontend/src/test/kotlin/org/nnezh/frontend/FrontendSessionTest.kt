@@ -116,6 +116,27 @@ class FrontendSessionTest {
         calls.forEach { (node, call) -> assertSame(call, first.analysis.resolvedCalls[node]) }
     }
 
+    @Test
+    fun eachSpecializationReadsItsOwnParameter() {
+        for (arguments in listOf(listOf("1", "3"), listOf("1", "2.0", "3"), listOf("2.0", "1", "3"))) {
+            val session = session(
+                """
+                type P(x: Int)
+                fun read<T>(p: P, t: T): Int { return p.x }
+                fun f(p: P): Int { return ${arguments.joinToString(" + ") { "read(p, $it)" }} }
+                """.trimIndent()
+            )
+            val facts = session.analysis
+            val reads = session.root.functions.filter { it.name != "f" }
+            assertEquals(arguments.map { "." in it }.toSet().size, reads.size)
+            for (read in reads) {
+                val own = assertInstanceOf(SymbolId.Param::class.java, facts.resolvedSymbols[read.arguments.first()])
+                assertSame(own, facts.resolvedSymbols[read.returned()], "$arguments ${read.name}")
+                assertEquals(session.context.intType, facts.expressionTypes[read.returned()])
+            }
+        }
+    }
+
     private fun FrontendSession.function(name: String): FunctionDeclAstNode = root.functions.single { it.name == name }
 
     private fun FunctionDeclAstNode.returned(): ExpressionASTNode =
