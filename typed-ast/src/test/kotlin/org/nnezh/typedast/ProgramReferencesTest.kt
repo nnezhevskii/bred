@@ -83,7 +83,7 @@ class ProgramReferencesTest {
             val match = MatchExpression(subject, NonEmpty(listOf(MatchBranch(pattern, write, source))),
                 source, sums = listOf(sum))
             val f = FunctionSymbol(FunctionId(1), "f", emptyList(), UnitType, source)
-            val function = FunctionDefinition(f, emptyList(), BlockExpression(listOf(match), source), source)
+            val function = FunctionDefinition(f, emptyList(), ReturnExpression(match, source), source)
             fun build(mutable: Boolean) = TypedProgram(listOf(sum, ProductDefinition(c, listOf(x), mutable, source)),
                 listOf(DeclarationExpression(global, value, source)), listOf(function), emptyList())
             build(true)

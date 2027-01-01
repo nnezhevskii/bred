@@ -40,11 +40,12 @@ internal class ProgramReferences(private val program: TypedProgram, declarations
         fun bind(symbol: VariableSymbol) { visible.add(symbol.id) }
         fun leave(symbol: VariableSymbol) { visible.remove(symbol.id) }
         for (global in program.globals) {
-            global.walk(::bind, ::checkExpression, ::leave, VariableKind.GLOBAL)
+            global.walk(::bind, { checkExpression(it, null) }, ::leave, VariableKind.GLOBAL)
         }
         for (function in program.functions) {
+            require(function.body.type == NeverType) { "Function ${function.symbol.name} can fall through" }
             function.parameters.forEach(::bind)
-            function.body.walk(::bind, ::checkExpression, ::leave)
+            function.body.walk(::bind, { checkExpression(it, function.symbol) }, ::leave)
             function.parameters.forEach(::leave)
         }
     }
@@ -99,8 +100,14 @@ internal class ProgramReferences(private val program: TypedProgram, declarations
         }
     }
 
-    private fun checkExpression(expression: TypedExpression) {
+    private fun checkExpression(expression: TypedExpression, function: FunctionSymbol?) {
         when (expression) {
+            is ReturnExpression -> {
+                requireNotNull(function) { "Return outside a function" }
+                require(expression.value.type.isCompatibleWith(function.returnType)) {
+                    "Wrong return type in ${function.name}: expected ${function.returnType}, got ${expression.value.type}"
+                }
+            }
             is VariableReference -> checkVariable(expression.symbol)
             is CallExpression -> checkFunction(expression.target)
             is FieldAccess -> checkField(expression.field)

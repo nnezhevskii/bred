@@ -77,13 +77,14 @@ internal fun TypedExpression.walk(
     declare: (VariableSymbol) -> Unit = {},
     inspect: (TypedExpression) -> Unit = {},
     leave: (VariableSymbol) -> Unit = {},
-    declarationKind: VariableKind? = null
+    declarationKind: VariableKind? = null,
+    insideLoop: Boolean = false
 ) {
     if (this is VariableDeclaration) {
         require(symbol.kind == declarationKind) { "Invalid declaration position for ${symbol.name}" }
     }
     inspect(this)
-    fun visit(child: TypedExpression) = child.walk(declare, inspect, leave)
+    fun visit(child: TypedExpression) = child.walk(declare, inspect, leave, insideLoop = insideLoop)
     when (this) {
         is DeclarationExpression -> {
             visit(initializer)
@@ -94,10 +95,10 @@ internal fun TypedExpression.walk(
             declare(symbol)
         }
         is BlockExpression -> {
-            expressions.forEach { it.walk(declare, inspect, leave, VariableKind.LOCAL) }
+            expressions.forEach { it.walk(declare, inspect, leave, VariableKind.LOCAL, insideLoop) }
             expressions.forEach { if (it is VariableDeclaration) leave(it.symbol) }
         }
-        is LoopExpression -> visit(body)
+        is LoopExpression -> body.walk(declare, inspect, leave, insideLoop = true)
         is MatchExpression -> {
             visit(subject)
             for (branch in branches) {
@@ -112,7 +113,10 @@ internal fun TypedExpression.walk(
             }
         }
         is ReturnExpression -> visit(value)
-        is BreakExpression -> visit(value)
+        is BreakExpression -> {
+            require(insideLoop) { "Break outside a loop" }
+            visit(value)
+        }
         is DiscardExpression -> visit(value)
         is CallExpression -> arguments.forEach(::visit)
         is ProductConstruction -> initializers.forEach { visit(it.value) }
