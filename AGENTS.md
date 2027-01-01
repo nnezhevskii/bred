@@ -6,15 +6,18 @@ testable output and keeps both public compiler paths working between changes.
 
 ## Start a card in Codex
 
-Only bred-run accepts an explicit inclusive range, for example
+For implementation only bred-run accepts an explicit inclusive range, for example
 `bred-run B013-B015`. It schedules B013, B014 and B015 in order in the
 same writer session. Each is a separate assignment with its own scope,
-verification, review and decision. The standalone skills take one card.
+verification, review and decision. Standalone implementation, verification and diff review take one card.
 Only bred-run delegates. For each active card explicitly spawn one independent
 review subagent with a clean context after successful mandatory verification.
 Use the same checkout and wait for its response. This instruction authorizes
 that review step only. Never delegate a standalone writer or review task.
 
+- [bred-audit](.agents/skills/bred-audit/SKILL.md) B001-B027G — standalone
+  read-only architectural audit. Accept one ID, ranges and disjoint sets.
+  No writer report required. No implementation, delegation or execution.
 - [bred-run](.agents/skills/bred-run/SKILL.md) B004 — implement, verify,
   hand off the report, wait for independent review and summarize or escalate.
 - bred-implement B004 — implement, verify and return the full report.
@@ -36,10 +39,10 @@ has passed its full checks and independent review. Stop on any escalation.
 The one-card scope in the plan and card templates governs each individual
 assignment. The explicit range authorizes only their sequential scheduling.
 
-For a numbered implementation or review, include this line in your first
+For a numbered implementation, review or audit, include this line in your first
 progress update, replacing the placeholders with the actual role and card.
 
-`Bred rules r8-batch | <writer or reviewer> | <card ID>`
+`Bred rules r8-audit | <writer, reviewer or auditor> | <card ID>`
 
 Use the revision printed here only when these instructions are available.
 If you had to open this file manually because the instructions were missing
@@ -64,12 +67,13 @@ and that the compiler itself will stay unchanged.
 
 Continue immediately unless the user explicitly requested a pause. Give
 the explanation once per card, including every card of a range.
-Standalone verification and read-only review do not need this introduction.
+Standalone verification, read-only review and audit do not need this introduction.
 
 ## Pick the role from the request
 
 | Request | Responsibility |
 |---|---|
+| Audit architecture, completeness or readiness across one or more cards | Use [bred-audit](.agents/skills/bred-audit/SKILL.md) independently. |
 | Implement one card | Follow [bred-implement](.agents/skills/bred-implement/SKILL.md), including final verification. |
 | Fix a bug or add a feature outside the card plan | Make the smallest complete change. Run [verify-bred](.agents/skills/verify-bred/SKILL.md) yourself after the final edit. Return its report in the chat. |
 | Review a change or audit a writer's report | Follow [bred-spec-review](.agents/skills/bred-spec-review/SKILL.md) in read-only mode. Inspect the diff, code, requirements and supplied report. Never run Gradle, tests, scripts or the writer's skill. |
@@ -85,11 +89,11 @@ Start at the repository root. Read the assigned card, the rules it cites and
 the nearest relevant tests. Check the actual revision and existing local edits.
 Preserve unrelated work, including untracked files.
 
-- **Scope.** For B001 through B109 use `docs/typed-ast/cards/Bnnn.md` or the
+- **Scope.** For B001 through B109 and B027A–B027G use `cards/<ID>.md` or the
   supplied card. Read the prerequisite, implementation, proof and scope sections.
   Check the previous result in code. Work only on the current card.
 - **Target behavior.** Use the matching strict specification, normally
-  `docs/typed-ast/Bred-Typed-AST-v2.md`. The original 109 cards target revision
+  `docs/Bred-Typed-AST-v2.md`. The original 109 cards target revision
   2.2. Check the applicable behavior changes in section 10 and acceptance cases
   in section 12. The plan defines order. The informal guide explains intent.
 - **Current language.** Consult `docs/grammar.md` for surface syntax.
@@ -103,6 +107,17 @@ If these disagree, give one small example, its expected and actual outcomes,
 and the first phase where they differ. Apply an explicit decision within the
 task. If a necessary language decision is still missing, isolate it and finish
 the independent work. Never change expectations silently to match a failure.
+
+## Corrective stage after B027
+
+Read [the corrective sequence and follow-ups](docs/typed-ast/after-B027.md)
+for B027A–G and any later card it names. Use the actual tracked specification
+even when an older card links to an archive layout. Never depend on Downloads.
+Use the order B027, B027A through B027G, B028. These are additional cards.
+No automatic transition across B027G/B028. Before B028 verify the corrections,
+the audit outcome and the owner's explicit decision to proceed. Do not invent
+a new language rule to clear a review. Escalate unresolved decisions only
+when they affect the current assignment.
 
 ## Find the right entry point
 

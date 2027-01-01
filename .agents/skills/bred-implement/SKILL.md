@@ -1,6 +1,6 @@
 ---
 name: bred-implement
-description: Implement one Bred Typed AST card B001 through B109 in the writer chat, including tests and the final verify-bred report. Use for implementation or revision after review. Exclude read-only reviews.
+description: Implement one Bred Typed AST card B001 through B109 or B027A through B027G in the writer chat, including tests and the final verify-bred report. Use for implementation or revision after review. Exclude read-only reviews.
 ---
 
 # Implement one card
@@ -17,8 +17,9 @@ on this card, including files created by an earlier card.
 1. Confirm the repository root and applicable project instructions. If the
    root AGENTS.md is absent from context, read it directly and disclose that
    fallback. Follow its startup rule. Respect any applicable overrides.
-2. Open the requested card under `docs/typed-ast/cards/` or use the supplied
-   copy. Follow its link to the matching strict specification. If the ID or
+2. Open the requested card under `cards/` or use the supplied
+   copy. Read `docs/Bred-Typed-AST-v2.md` and applicable follow-ups in
+   `docs/typed-ast/after-B027.md`. Resolve stale archive links locally. If the ID or
    contract is missing, locate it in the supplied materials before asking.
    Do not guess the task from its title.
 3. Record HEAD and existing changes, including untracked files. Check the

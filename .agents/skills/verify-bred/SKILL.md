@@ -9,6 +9,10 @@ Run the checks yourself from the Bred root on JDK 25. Use `.\gradlew.bat`
 on Windows. Keep evidence for the final version of the change. After editing
 again, repeat affected checks and the full build.
 
+Preserve the complete ID, including any B027 suffix. For B027D distinguish
+the temporary investigation from the final unmodified green suite. Attach
+both results. For B027F distinguish JVM controls from actual native execution.
+
 ## Range isolation
 
 Verify only the active card. Use its pre-card working tree as the comparison

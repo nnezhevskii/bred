@@ -25,9 +25,7 @@
 [Карточки AST и TAC](AST_TAC_TODO.md) содержат воспроизводимые примеры для
 открытых задач, включая передачу копии дерева и изменение контекста после анализа.
 
-[Предложения по развитию языка](LANGUAGE_FEATURE_IDEAS.md),
-[эскиз строк](stringproposal.txt) и [эскиз сумм](typesum_proposal)
-описывают идеи. Синтаксис текущей версии приведён в [грамматике](grammar.md).
+[Предложения по развитию языка](LANGUAGE_FEATURE_IDEAS.md) описывают идеи. Синтаксис текущей версии приведён в [грамматике](grammar.md).
 
 ## Проверка сборки
 
@@ -75,10 +73,15 @@
 
 ## Работа в репозитории
 
-[Правила проекта](../skills/project_rules.md) ·
-[ведение документации](../skills/grammar_documentation_todo_maintenance.md) ·
-[тесты](../skills/test_case_generation.md) ·
-[ревью](../skills/review_and_change_analysis.md)
+[Правила проекта](../AGENTS.md) ·
+[очередь](../.agents/skills/bred-run/SKILL.md) ·
+[реализация](../.agents/skills/bred-implement/SKILL.md) ·
+[проверка](../.agents/skills/verify-bred/SKILL.md) ·
+[ревью](../.agents/skills/bred-spec-review/SKILL.md) ·
+[аудит](../.agents/skills/bred-audit/SKILL.md)
+
+[Спецификация Typed AST](Bred-Typed-AST-v2.md) ·
+[Корректировки после B027](typed-ast/after-B027.md)
 
 Старые аудиты и планы Phoenix можно найти через
 `git ls-tree -r --name-only 4c91c6b -- docs`. Промежуточные ревью из

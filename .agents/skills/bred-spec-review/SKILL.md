@@ -38,6 +38,46 @@ accepted behavior. If you cannot separate this card from prior edits or
 its evidence belongs to another card, report INSUFFICIENT_EVIDENCE.
 Never approve a range, start another card or execute the writer's checks.
 
+## Mandatory evidence before any approval
+
+Work from cards/<ID>.md, docs/Bred-Typed-AST-v2.md and applicable rows of
+docs/typed-ast/after-B027.md. Preserve the complete ID including B027 suffixes.
+Read the relevant detailed acceptance rows in sections 12.1 and 12.2 even
+when the card paraphrases them. Determine the stage before assigning defects.
+
+Return this compact table in every round, including an approving one.
+
+| Obligation and rule | Code or artifact at path:line | Test method and decisive assertion or direct evidence | Result or gap |
+|---|---|---|---|
+
+- Cover each independent obligation, including negatives and controls. Group
+  equivalent cases only if you identify the tested variants. Inspect the
+  assertion itself. A method name, count or snapshot update alone cannot
+  establish that it checks the requested property.
+- For each high-risk change trace a valid example and a one-fault neighbor.
+  State a plausible mutation and which assertion would detect it. If the
+  mutation can survive, classify it as a proof gap. Distinguish an optional
+  improvement from a missing required case. For documentation or measurements
+  substitute an incorrect link, inconsistent number or wrong stage.
+- Check one relevant producer/consumer interaction beyond the diff. Trace
+  scope and symbol identity through a real caller. Check new fixtures for
+  illegal shortcuts. Validation of a declaration alone cannot prove use-site
+  validation. For traversal changes inspect each affected child position
+  and distinguish static checks from reachable exits.
+- For a regression test explain why it would fail on the specific defect.
+  Look for hidden false positives such as merged output streams, ignored
+  final newlines, a default provider, or failure from an unrelated invariant.
+  For an investigation card judge reproducibility and honest classification.
+  Do not demand a production fix excluded by the card.
+- For baseline-sensitive behavior inspect the applicable baseline.md and
+  S rule. Identify unexplained semantic or diagnostic drift. New language
+  policy, contradictory requirements or necessary out-of-scope fixes require
+  owner escalation. Never require future behavior prematurely.
+- Mark a confirmed contract violation CHANGES_REQUIRED. Missing evidence
+  required to judge correctness is INSUFFICIENT_EVIDENCE. No approval with
+  either. Style preferences and speculative unrelated improvements alone
+  cannot block approval. Never manufacture findings to reach a quota.
+
 ## 2. Trace the implementation
 
 - For each requirement, find the code and its test or other proof. Trace one
@@ -109,7 +149,7 @@ Use the actual card, full HEAD and round number. End with exactly one line
 in the following format, replacing the placeholders with observed values.
 
 ~~~text
-Bnnn | <full HEAD or UNKNOWN> | R<n> | <verdict>
+<exact card ID including suffix> | <full HEAD or UNKNOWN> | R<n> | <verdict>
 ~~~
 
 Use ESCALATE for a decision reserved to the owner, CHANGES_REQUIRED for

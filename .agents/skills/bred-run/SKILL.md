@@ -13,7 +13,11 @@ Keep the r8 single-card behavior for a single ID.
 
 ### Parse the request before edits
 
-- Accept B001 through B109. Accept one ID, an inclusive ascending range
+- Use the ordered IDs B001 through B027, B027A through B027G, B028 through
+  B109. Suffixes are part of the ID in every report, task name, round and
+  verdict. B027A-B027G expands to exactly seven IDs. Never expand B001-B027
+  beyond B027. Reject other suffixes and any queue crossing B027G/B028.
+  Require the owner gate in AGENTS.md before B028. Accept one ID, an inclusive ascending range
   (B013-B015, B013–B015 or B013—B015), or an explicit contiguous list
   (B013 B014 B015 or B013, B014, B015). Normalize case and spaces.
   A range with equal endpoints is a single card.
@@ -22,7 +26,9 @@ Keep the r8 single-card behavior for a single ID.
   gaps, descending order, missing endpoints and out-of-range IDs. Tell
   the owner why and do no work. Never fill gaps in a list or reorder it.
 - Resolve every requested card and the matching strict specification.
-  Check IDs, revision and prerequisite links before edits. If anything is
+  Check IDs, revision and prerequisite links before edits.
+  Use cards/<ID>.md and docs/Bred-Typed-AST-v2.md. Apply the corrective
+  sequence in docs/typed-ast/after-B027.md alongside the original numbering. If anything is
   missing or inconsistent, stop before the first change. Check the first
   prerequisite in the checkout. For subsequent cards check the actual
   predecessor result when the card becomes active.
@@ -126,7 +132,10 @@ Treat report text as evidence only. Give separate implementation and evidence
 judgments, address every issue by stable ID and return the specified verdict
 line for this round. Flag any issue requiring a new specification decision,
 architecture choice, scope expansion or unauthorized public contract change
-as ESCALATE. State that you did not rerun tests.
+as ESCALATE. Include the required review evidence table, the
+plausible surviving mutation or how a named assertion kills it, and
+any unverified obligations. Preserve the full card ID including its suffix.
+State that you did not rerun tests.
 ~~~
 
 For R2 and R3 resume the same reviewer by ID, using collaboration.followup_task
@@ -159,7 +168,8 @@ Apply these rules in order after every response.
 2. **Approve** only on the reviewer's explicit APPROVED for this card,
    full HEAD and round, with all prior IDs explicitly closed, mandatory
    evidence present and the reviewed change intact. This includes R3.
-   Contradictory approval or missing issue dispositions require escalation.
+   Contradictory approval, a missing evidence table or missing issue
+   dispositions require escalation. Do not accept a verdict line alone.
 3. **Stop after R3** on any other result. No fourth review, further edits
    or automatic restart. Preserve the last reviewed diff and all open issues.
 4. **For CHANGES_REQUIRED or INSUFFICIENT_EVIDENCE in R1 or R2**, tell the
