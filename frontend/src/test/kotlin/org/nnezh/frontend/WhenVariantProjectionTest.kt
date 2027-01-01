@@ -137,6 +137,33 @@ class WhenVariantProjectionTest {
     }
 
     @Test
+    fun templateCallsUseOnlyTheSelectedVariantsBindings() {
+        val program = program("""
+            type A = Foo(value: Int) | Other
+            type B = First | Foo(text: String, number: Int)
+            fun Foo<T>(v: T): T { return v }
+            fun id<T>(v: T): T { return v }
+            fun f(b: B) {
+                when (b) {
+                    id(b) -> {}
+                    Foo(x, y) -> { val s: String = Foo(x) val n: Int = id(y) }
+                    First -> {}
+                }
+            }
+        """.trimIndent())
+        val (value, variant) = (program.body().first() as MatchExpression).branches
+        val call = (value.pattern as ValuePattern).value as CallExpression
+        assertSame(program.function().parameters.single(), (call.arguments.single() as VariableReference).symbol)
+        assertSame(program.sum("B").variant("Foo"), variant.variant().variant)
+        assertEquals(2, variant.statements().size)
+        variant.statements().zip(variant.variant().bindings).forEach { (statement, binding) ->
+            val initializer = (statement as DeclarationExpression).initializer as CallExpression
+            assertSame(binding.variable, (initializer.arguments.single() as VariableReference).symbol)
+            assertEquals(binding.variable.type, initializer.type)
+        }
+    }
+
+    @Test
     fun bindingsFollowFieldOrderAndStayInTheirBranch() {
         val result = build(session(
             "type T = P(a: Int, b: String) | Q(c: Int) " +

@@ -3,6 +3,7 @@ package org.nnezh.frontend
 import arrow.core.getOrElse
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -12,11 +13,16 @@ import org.nnezh.bred.context.ProgramTypeResolver
 import org.nnezh.frontend.DiagnosticCode.TYPE_ARGUMENT_COUNT_MISMATCH
 import org.nnezh.frontend.DiagnosticCode.TYPE_PARAMETER_HAS_ARGUMENTS
 import org.nnezh.frontend.DiagnosticCode.UNKNOWN_TYPE
+import org.nnezh.typedast.ArrayType
+import org.nnezh.typedast.BlockExpression
+import org.nnezh.typedast.DeclarationExpression
 import org.nnezh.typedast.DoubleType
 import org.nnezh.typedast.IntType
 import org.nnezh.typedast.NodeOrigin
 import org.nnezh.typedast.ProductDefinition
 import org.nnezh.typedast.ProductType
+import org.nnezh.typedast.ReturnExpression
+import org.nnezh.typedast.VariableReference
 
 /** Every known type takes exactly as many arguments as it declares (D01, S13). */
 class TypeArgumentCountTest {
@@ -110,9 +116,7 @@ class TypeArgumentCountTest {
             val source = "$box\ntype M<T> = Nope | Just<T>(value: T)\n$place"
             val control = source.replace("#", "Box<Int>")
             assertEquals(emptyList<Diagnostic>(), checkTypeArguments(parseProgram(control), emptySet()), place)
-            // Specialization does not rewrite instance methods yet, so the old route also rejects Box<Int> there.
-            val complete = if ("instance C<Int>" in place) source.replace("Box<Int>", "Array<Int>").replace("#", "Array<Int>") else control
-            buildTypes(complete).getOrElse { error("$place: ${it.errors}") }
+            buildTypes(control).getOrElse { error("$place: ${it.errors}") }
             for ((type, message) in listOf(
                 "Box" to "Box expects 1 type arguments, got 0",
                 "Box<Int, Long>" to "Box expects 1 type arguments, got 2",
@@ -122,6 +126,41 @@ class TypeArgumentCountTest {
             )) {
                 val errors = covered.split("|").map { message to it.replace("#", type) }
                 assertErrors(source.replace("#", type), *errors.toTypedArray())
+            }
+        }
+    }
+
+    @Test
+    fun instanceMethodSharesOneConcreteTypeAcrossSignatureAndBody() {
+        for (type in listOf("Array<Int>", "Box<Int>")) {
+            val source = """
+                $box
+                typeclass C<T> { fun m(x: T, p: $type): $type }
+                instance C<Int> {
+                    fun m(x: Int, p: $type): $type {
+                        val v: $type = p
+                        return p
+                    }
+                }
+            """.trimIndent()
+            val result = buildProgram(source)
+            val program = assertInstanceOf(FrontendResult.Success::class.java, result, "$type: $result").program
+            val method = program.functions.single()
+            val parameter = method.parameters[1]
+            val (declaration, returned) = (method.body as BlockExpression).expressions
+            val local = declaration as DeclarationExpression
+            assertSame(parameter, (local.initializer as VariableReference).symbol)
+            assertSame(parameter, ((returned as ReturnExpression).value as VariableReference).symbol)
+            assertEquals(IntType, method.parameters.first().type)
+            val uses = listOf(method.symbol.parameterTypes[1], parameter.type, method.symbol.returnType, local.symbol.type)
+            if (type == "Box<Int>") {
+                val definition = program.types.single() as ProductDefinition
+                assertEquals("Box_Int", definition.symbol.name)
+                assertEquals(IntType, definition.fields.single().type)
+                uses.forEach { assertSame(definition.symbol, (it as ProductType).symbol) }
+            } else {
+                assertTrue(program.types.isEmpty())
+                uses.forEach { assertEquals(ArrayType(IntType), it) }
             }
         }
     }

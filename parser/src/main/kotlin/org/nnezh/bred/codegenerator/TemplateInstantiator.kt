@@ -6,6 +6,7 @@ import org.nnezh.bred.ast.ArrayDeclarationASTNode
 import org.nnezh.bred.ast.ArrayElementAccessASTNode
 import org.nnezh.bred.ast.ArrayInitializationExpressionASTNode
 import org.nnezh.bred.ast.AssignmentStatementAstNode
+import org.nnezh.bred.ast.AstCloner
 import org.nnezh.bred.ast.BinaryExpressionASTNode
 import org.nnezh.bred.ast.BlockAstNode
 import org.nnezh.bred.ast.BooleanLiteralExpressionASTNode
@@ -48,6 +49,7 @@ import org.nnezh.bred.common.toTypeRef
 import org.nnezh.bred.context.DeclaredFunctionMeta
 import org.nnezh.bred.context.InstanceMeta
 import org.nnezh.bred.context.ProgramGlobalContext
+import org.nnezh.bred.context.SumTypeDefinition
 import org.nnezh.bred.context.mangleFunctionName
 import org.nnezh.bred.typing.OperatorTypeRules
 
@@ -96,7 +98,10 @@ class TemplateInstantiator(
 
         val instanceFunctions = root.instances.flatMap { instance ->
             instance.methods.map { method ->
-                cloneSubtree(method).copy(name = mangleFunctionName(method.name, method.arguments, method.result)).atLocationOf(method)
+                // Keep the dispatch name and call expressions unchanged while specializing types.
+                val name = mangleFunctionName(method.name, method.arguments, method.result)
+                AstCloner.cloneFunctionWithDeclarationTypes(method) { replaceType(it, emptyMap()) }
+                    .copy(name = name).atLocationOf(method)
             }
         }
 
@@ -271,21 +276,53 @@ class TemplateInstantiator(
                 operand = transformExpression(expression.operand, scope, rewriteContext),
             ).atLocationOf(expression)
             is FunctionCallExpressionASTNode -> transformCallExpression(expression, scope, rewriteContext)
-            is WhenExpressionASTNode -> expression.copy(
-                subject = transformExpression(expression.subject, scope, rewriteContext),
-                branches = expression.branches.map { transformWhenBranch(it, scope, rewriteContext) },
-            ).atLocationOf(expression)
+            is WhenExpressionASTNode -> {
+                val subject = transformExpression(expression.subject, scope, rewriteContext)
+                val sum = if (expression.branches.any { it.condition is FunctionCallExpressionASTNode }) {
+                    try {
+                        context.sumDefinition(inferType(expression.subject, scope, rewriteContext))
+                    } catch (_: InstantiationAbort) {
+                        // Ordinary matches need no inference here. Preserve analyzer diagnostics.
+                        null
+                    }
+                } else null
+                expression.copy(
+                    subject = subject,
+                    branches = expression.branches.map { transformWhenBranch(it, sum, scope, rewriteContext) },
+                ).atLocationOf(expression)
+            }
         }
 
     private fun transformWhenBranch(
         branch: WhenBranchAstNode,
+        sum: SumTypeDefinition?,
         scope: Scope,
         rewriteContext: TemplateRewriteContext,
-    ): WhenBranchAstNode =
-        branch.copy(
+    ): WhenBranchAstNode {
+        val condition = branch.condition
+        if (condition is FunctionCallExpressionASTNode) {
+            val variant = sum?.variants?.singleOrNull { it.name == condition.name }
+            if (variant != null) {
+                // A variant pattern declares names, even if a template has the same name.
+                val branchScope = Scope(scope)
+                if (condition.arguments.size == variant.fields.size) {
+                    condition.arguments.zip(variant.fields).forEach { (argument, field) ->
+                        if (argument is VariableExpressionASTNode) {
+                            branchScope.bind(argument.token.lexeme, replaceType(field.type, emptyMap()))
+                        }
+                    }
+                }
+                return branch.copy(
+                    condition = cloneSubtree(condition),
+                    bodyBlock = transformBlock(branch.bodyBlock, branchScope, rewriteContext),
+                ).atLocationOf(branch)
+            }
+        }
+        return branch.copy(
             condition = branch.condition?.let { transformExpression(it, scope, rewriteContext) },
             bodyBlock = transformBlock(branch.bodyBlock, scope, rewriteContext),
         ).atLocationOf(branch)
+    }
 
     private fun transformCallExpression(
         expression: FunctionCallExpressionASTNode,

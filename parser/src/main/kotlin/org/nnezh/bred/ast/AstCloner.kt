@@ -33,13 +33,22 @@ object AstCloner {
         template: String,
         type: String,
         context: ProgramGlobalContext,
-    ): T = cloneNode(node, TypeReplacement(template, type, context)) as T
+    ): T = cloneNode(node, NamedReplacement(template, type, context)) as T
 
-    private data class TypeReplacement(
+    internal fun cloneFunctionWithDeclarationTypes(
+        node: FunctionDeclAstNode,
+        transform: (TypeSign) -> TypeSign,
+    ): FunctionDeclAstNode = cloneFunction(node, DeclarationTypes(transform))
+
+    private sealed interface TypeReplacement
+
+    private class DeclarationTypes(val transform: (TypeSign) -> TypeSign) : TypeReplacement
+
+    private data class NamedReplacement(
         val template: String,
         val type: String,
         val context: ProgramGlobalContext,
-    )
+    ) : TypeReplacement
 
     private fun cloneNode(node: ASTNode, replacement: TypeReplacement?): ASTNode =
         when (node) {
@@ -200,7 +209,7 @@ object AstCloner {
             is FunctionCallExpressionASTNode -> FunctionCallExpressionASTNode(
                 name = node.name,
                 arguments = node.arguments.map { cloneExpression(it, replacement) },
-                typeArguments = node.typeArguments.map { cloneTypeSign(it, replacement) },
+                typeArguments = node.typeArguments.map { cloneTypeSign(it, replacement as? NamedReplacement) },
             ).atLocationOf(node)
             is WhenExpressionASTNode -> WhenExpressionASTNode(
                 subject = cloneExpression(node.subject, replacement),
@@ -267,16 +276,17 @@ object AstCloner {
         template: String,
         type: String,
         context: ProgramGlobalContext,
-    ): TypeSign = cloneTypeSign(node, TypeReplacement(template, type, context))
+    ): TypeSign = cloneTypeSign(node, NamedReplacement(template, type, context))
 
     private fun cloneTypeSign(node: TypeSign, replacement: TypeReplacement?): TypeSign =
-        if (replacement == null && node.isResolved) {
-            node
-        } else {
-            val name = if (node.name == replacement?.template) replacement.type else node.name
-            val args = node.arguments.map { cloneTypeSign(it, replacement).toTypeRef() }
-            val ref = TypeRef(name, args)
-            replacement?.context?.resolve(ref) ?: ref
+        when (replacement) {
+            is DeclarationTypes -> replacement.transform(node)
+            is NamedReplacement -> {
+                val name = if (node.name == replacement.template) replacement.type else node.name
+                val ref = TypeRef(name, node.arguments.map { cloneTypeSign(it, replacement).toTypeRef() })
+                replacement.context.resolve(ref) ?: ref
+            }
+            null -> if (node.isResolved) node else node.toTypeRef()
         }
 
     private fun cloneGenericParams(
@@ -284,7 +294,7 @@ object AstCloner {
         replacement: TypeReplacement?,
     ): List<GenericParam> =
         nodes
-            .filterNot { it.name == replacement?.template }
+            .filterNot { it.name == (replacement as? NamedReplacement)?.template }
             .map { cloneGenericParam(it) }
 
     private fun cloneGenericParam(node: GenericParam): GenericParam =
