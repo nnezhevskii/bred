@@ -22,6 +22,18 @@ internal fun functionBody(expressions: List<TypedExpression>, result: ValueType,
     return BlockExpression(body.expressions + ReturnExpression(UnitLiteral(exit), exit), body.origin)
 }
 
+/** C08. The right operand is evaluated only in its arm. An outer discard applies to the whole result. */
+internal fun shortCircuit(
+    and: Boolean, left: TypedExpression, right: TypedExpression, place: NodeOrigin, operator: NodeOrigin,
+): MatchExpression {
+    // Match does not compare its arms after a subject of type Never.
+    require(right.type.isCompatibleWith(BooleanType)) { "Expected a Boolean operand, got ${right.type}" }
+    val constant = BooleanLiteral(!and, operator)
+    val selected = MatchBranch(ValuePattern(BooleanLiteral(true, operator), operator), if (and) right else constant, operator)
+    val otherwise = MatchBranch(ElsePattern(operator), if (and) constant else right, operator)
+    return MatchExpression(left, NonEmpty(listOf(selected, otherwise)), place)
+}
+
 /** A concrete function without its body, which is built only after every signature exists. */
 internal class FunctionHeader(val symbol: FunctionSymbol, val parameters: List<VariableSymbol>, val origin: NodeOrigin)
 
@@ -63,7 +75,7 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
     fun buildWithVariables(): FrontendResult = frontendBoundary {
         val warnings = session.analysis.warnings.map {
             check(it.type == SemanticErrorType.VARIABLE_OVERSHADOW)
-            Warning(DiagnosticCode.VARIABLE_OVERSHADOW, SemanticDiagnosticFormatter().format(it), it.where.place.declaredName())
+            Warning(DiagnosticCode.VARIABLE_OVERSHADOW, SemanticDiagnosticFormatter().format(it), it.where.place.declaredSymbol())
         }
         buildProgram().fold({ FrontendResult.Failure(it, warnings) }, { FrontendResult.Success(it, warnings) })
     }
@@ -98,6 +110,8 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                 is BlockAstNode -> block(statement, result)
                 is IfStatementAstNode -> ifMatch(statement, result)
                 is WhenStatementAstNode -> whenMatch(statement.expression, result)
+                is WhileStatementAstNode -> whileLoop(statement, result)
+                is ForStatementAstNode -> block(statement.desugaredContent, result)
                 is ScalarVariableInitializationASTNode -> declaration(
                     statement, statement.name, statement.type, statement.isMutable, VariableKind.LOCAL, statement.expression,
                 )
@@ -125,7 +139,6 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                     check(value.type == result)
                     ReturnExpression(value, statement.place.construct())
                 }
-                else -> error("Unsupported test statement: ${statement::class.simpleName}")
             }
         }
 
@@ -140,6 +153,20 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         val no = node.elseBlock?.let { MatchBranch(ElsePattern(generated), block(it, result), generated) }
             ?: missingElse(node.place)
         return MatchExpression(condition, NonEmpty(listOf(yes, no)), node.place.construct(), discardResult = true)
+    }
+
+    /** Each iteration starts with the check. Its exit belongs to this loop, also when the condition is `true`. */
+    private fun whileLoop(node: WhileStatementAstNode, result: ValueType): LoopExpression {
+        val place = node.place.generated()
+        val check = node.condition.place.generated()
+        val leave = MatchBranch(
+            ValuePattern(BooleanLiteral(false, check), check), BreakExpression(UnitLiteral(check), check), check,
+        )
+        val stay = MatchBranch(ElsePattern(check), UnitLiteral(check), check)
+        val test = MatchExpression(expression(node.condition), NonEmpty(listOf(leave, stay)), check, discardResult = true)
+        // The parser wraps the body and the step of a `for`. They follow the check directly.
+        val repeated = if (node.place.synthetic) statements(node.bodyBlock, result) else listOf(block(node.bodyBlock, result))
+        return LoopExpression(BlockExpression(listOf(test) + repeated, place, discardResult = true), place)
     }
 
     private fun whenMatch(node: WhenExpressionASTNode, result: ValueType): MatchExpression {
@@ -206,7 +233,7 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         node: ASTNode, name: String, type: TypeSign, mutable: Boolean, kind: VariableKind, initializer: ExpressionASTNode,
     ): DeclarationExpression {
         val value = expression(initializer)
-        val symbol = VariableSymbol(ids.nextVariableId(), name, valueType(type), mutable, kind, node.place.declaredName())
+        val symbol = VariableSymbol(ids.nextVariableId(), name, valueType(type), mutable, kind, node.place.declaredSymbol())
         registerVariable(node, symbol)
         return DeclarationExpression(symbol, value, node.place.construct())
     }
@@ -259,9 +286,15 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                     BinaryOperator.Le -> BinaryOperation.LESS_OR_EQUAL
                     BinaryOperator.Gt -> BinaryOperation.GREATER
                     BinaryOperator.Ge -> BinaryOperation.GREATER_OR_EQUAL
-                    BinaryOperator.And, BinaryOperator.Or -> error("Short circuit requires Match")
+                    BinaryOperator.And, BinaryOperator.Or -> null
                 }
-                BinaryExpression(operation, expression(node.left), expression(node.right), origin)
+                val left = expression(node.left)
+                val right = expression(node.right)
+                if (operation != null) BinaryExpression(operation, left, right, origin)
+                else {
+                    val token = node.place.copy(range = checkNotNull(node.operator.range)).generated()
+                    shortCircuit(node.operator.kind == BinaryOperator.And, left, right, node.place.generated(), token)
+                }
             }
             else -> error("Unsupported test expression: ${node::class.simpleName}")
         }

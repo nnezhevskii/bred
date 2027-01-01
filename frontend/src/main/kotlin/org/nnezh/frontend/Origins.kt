@@ -12,12 +12,16 @@ import org.nnezh.typedast.SourceSpan
 internal val ASTNode.place: NodeLocation
     get() = checkNotNull(location) { "No place recorded for ${this::class.simpleName}" }
 
-/** The whole construct. */
-internal fun NodeLocation.construct(): NodeOrigin = NodeOrigin.Source(span(range))
+/** The whole construct. A node that the parser added for a `for` stays synthetic. */
+internal fun NodeLocation.construct(): NodeOrigin = if (synthetic) generated() else NodeOrigin.Source(span(range))
 
 /** The name token, which is the origin of a declared symbol. */
 internal fun NodeLocation.declaredName(): NodeOrigin =
     NodeOrigin.Source(span(checkNotNull(nameRange) { "No name recorded at $range" }))
+
+/** The origin of a local or global symbol. The saved bound of a `for` has no name in the source. */
+internal fun NodeLocation.declaredSymbol(): NodeOrigin =
+    if (synthetic && nameRange == null) generated() else declaredName()
 
 /** The type recorded apart from the construct: a result or the header of an instance. */
 internal fun NodeLocation.writtenType(): NodeOrigin =
