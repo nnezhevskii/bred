@@ -7,6 +7,8 @@ import org.nnezh.SemanticDiagnosticFormatter
 import org.nnezh.SemanticErrorType
 import org.nnezh.bred.ast.*
 import org.nnezh.bred.common.CallTargetKind
+import org.nnezh.bred.common.FunctionSignature
+import org.nnezh.bred.common.ResolvedCallTarget
 import org.nnezh.bred.common.SymbolId
 import org.nnezh.bred.common.TypeSign
 import org.nnezh.typedast.*
@@ -36,6 +38,8 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
     private val ids = SymbolIds()
     private val registered = linkedMapOf<String, RegisteredType>()
     private val variables = hashMapOf<SymbolId, VariableSymbol>()
+    private val functions = hashMapOf<FunctionSignature, FunctionSymbol>()
+    private val types = hashMapOf<TypeSymbol, TypeDefinition>()
 
     /** The concrete declarations, or the source errors that prevent them. */
     fun buildDeclarations(): Either<NonEmpty<Diagnostic>, ConcreteDeclarations> {
@@ -50,7 +54,7 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         ).right()
     }
 
-    /** Test route for one function without globals or warnings. */
+    /** Test route without globals or warnings. */
     fun buildFirstFunction(): Either<NonEmpty<Diagnostic>, TypedProgram> {
         check(session.root.globalVariables.isEmpty() && session.analysis.warnings.isEmpty())
         return buildProgram()
@@ -66,30 +70,48 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
 
     private fun buildProgram(): Either<NonEmpty<Diagnostic>, TypedProgram> = buildDeclarations().map { declarations ->
         val root = session.root
-        check(root.types.isEmpty() && root.typeClasses.isEmpty() && root.instances.isEmpty())
+        check(root.typeClasses.isEmpty() && root.instances.isEmpty())
+        declarations.types.associateByTo(types) { it.symbol }
         val globals = root.globalVariables.map {
-            check(!it.isMutable && it.size == null)
-            declaration(it, it.name, checkNotNull(it.type), false, VariableKind.GLOBAL, checkNotNull(it.expression))
+            check(!it.isMutable)
+            val type = checkNotNull(it.type)
+            val size = it.size
+            if (size == null) declaration(it, it.name, type, false, VariableKind.GLOBAL, checkNotNull(it.expression))
+            else staticArray(it, it.name, type, size, VariableKind.GLOBAL, it.expression)
         }
-        val header = declarations.functions.single()
-        val source = root.functions.single().body
-        val result = header.symbol.returnType
-        val body = functionBody(statements(source, result), result, source.place)
-        val function = FunctionDefinition(header.symbol, header.parameters, body, header.origin)
-        TypedProgram(declarations.types, globals, listOf(function), declarations.externals)
+        val definitions = root.functions.zip(declarations.functions) { node, header ->
+            val source = node.body
+            val result = header.symbol.returnType
+            val body = functionBody(statements(source, result), result, source.place)
+            FunctionDefinition(header.symbol, header.parameters, body, header.origin)
+        }
+        TypedProgram(declarations.types, globals, definitions, declarations.externals)
     }
 
     private fun statements(node: BlockAstNode, result: ValueType): List<TypedExpression> =
         node.statements.mapNotNull { statement ->
             when (statement) {
+                is CallFunctionStatementAstNode -> expression(statement.expression)
+                is ArrayDeclarationASTNode -> staticArray(
+                    statement, statement.name, statement.type, statement.size, VariableKind.LOCAL, statement.expression,
+                )
                 is BlockAstNode -> BlockExpression(statements(statement, result), statement.place.construct(), discardResult = true)
                 is ScalarVariableInitializationASTNode -> declaration(
                     statement, statement.name, statement.type, statement.isMutable, VariableKind.LOCAL, statement.expression,
                 )
                 is AssignmentStatementAstNode -> {
-                    val left = statement.lValue
-                    check(left is VariableExpressionASTNode)
-                    val target = VariableTarget(variable(left), left.place.construct())
+                    val target = when (val left = statement.lValue) {
+                        is VariableExpressionASTNode -> VariableTarget(variable(left), left.place.construct())
+                        is FieldAccessChainExpressionASTNode -> {
+                            val root = variable(left)
+                            val fields = mutableListOf<FieldSymbol>()
+                            walkFields(left, root) { _, field, _ -> fields.add(field) }
+                            FieldTarget(root, NonEmpty(fields), left.place.construct())
+                        }
+                        is ArrayElementAccessASTNode ->
+                            ArrayElementTarget(arrayReference(left), expression(left.index), left.place.construct())
+                        else -> error("Unsupported test assignment: ${left::class.simpleName}")
+                    }
                     AssignmentExpression(target, expression(statement.rValue), statement.place.construct())
                 }
                 is ReturnFunctionStatementAstNode -> {
@@ -104,6 +126,26 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                 else -> error("Unsupported test statement: ${statement::class.simpleName}")
             }
         }
+
+    private fun arrayReference(node: ArrayElementAccessASTNode) =
+        VariableReference(variable(node), node.place.declaredName())
+
+    private fun staticArray(
+        node: ASTNode, name: String, type: TypeSign, size: Int, kind: VariableKind, initializer: ExpressionASTNode?,
+    ): StaticArrayDeclaration {
+        val place = node.place
+        val list = place.copy(range = checkNotNull(place.initializer))
+        val contents = when (initializer) {
+            null -> Uninitialized(list.generated())
+            is ArrayInitializationExpressionASTNode -> Explicit(initializer.args.map(::expression), list.construct())
+            else -> error("Expected array initializer for $name")
+        }
+        // Match the analyzer's asArrayType: Array<Int>[2] still declares an Array<Int>.
+        val arrayType = if (type.isArray) type else context.arrayOf(type)
+        val symbol = VariableSymbol(ids.nextVariableId(), name, valueType(arrayType), false, kind, place.declaredName())
+        registerVariable(node, symbol)
+        return StaticArrayDeclaration(symbol, size, contents, place.construct())
+    }
 
     private fun declaration(
         node: ASTNode, name: String, type: TypeSign, mutable: Boolean, kind: VariableKind, initializer: ExpressionASTNode,
@@ -123,7 +165,20 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         val origin = node.place.construct()
         val type = valueType(session.analysis.expressionTypes.getValue(node))
         val result = when (node) {
-            is VariableExpressionASTNode -> VariableReference(variable(node), origin)
+            is ArrayElementAccessASTNode -> ArrayElementAccess(arrayReference(node), expression(node.index), origin)
+            is FieldAccessChainExpressionASTNode -> {
+                val root = variable(node)
+                var read: TypedExpression = VariableReference(root, node.place.declaredName())
+                walkFields(node, root) { owner, field, part ->
+                    val range = node.place.range.copy(end = checkNotNull(part.nameRange).end)
+                    read = FieldAccess(read, field, owner, node.place.copy(range = range).construct())
+                }
+                read
+            }
+            is FunctionCallExpressionASTNode ->
+                call(session.analysis.resolvedCalls.getValue(node), node.arguments.map(::expression), origin)
+            is VariableExpressionASTNode -> session.analysis.resolvedCalls[node]?.let { call(it, emptyList(), origin) }
+                ?: VariableReference(variable(node), origin)
             is IntLiteralExpressionASTNode -> IntLiteral(node.value, origin)
             is LongLiteralExpressionASTNode -> LongLiteral(node.value, origin)
             is DoubleLiteralExpressionASTNode -> DoubleLiteral(node.value, origin)
@@ -159,6 +214,46 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         return result
     }
 
+    private fun walkFields(
+        node: FieldAccessChainExpressionASTNode,
+        root: VariableSymbol,
+        visit: (ProductDefinition, FieldSymbol, NodeLocation) -> Unit,
+    ) {
+        var type = root.type
+        var part = node.next
+        while (part != null) {
+            val owner = types.getValue((type as ProductType).symbol) as ProductDefinition
+            val name = part.root
+            val field = owner.fields.single { it.name == name }
+            visit(owner, field, part.place)
+            type = field.type
+            part = part.next
+        }
+    }
+
+    private fun call(target: ResolvedCallTarget, arguments: List<TypedExpression>, origin: NodeOrigin): TypedExpression {
+        fun initializers(fields: List<FieldSymbol>): List<FieldInitializer> {
+            check(fields.size == arguments.size)
+            return fields.zip(arguments) { field, argument -> FieldInitializer(field, argument, argument.origin) }
+        }
+
+        val signature = target.signature
+        return when (target.kind) {
+            CallTargetKind.FUNCTION -> CallExpression(functions.getValue(signature), arguments, origin)
+            CallTargetKind.PRODUCT_CONSTRUCTOR -> {
+                val product = valueType(signature.resultType) as ProductType
+                val definition = types.getValue(product.symbol) as ProductDefinition
+                ProductConstruction(definition, initializers(definition.fields), origin)
+            }
+            CallTargetKind.SUM_CONSTRUCTOR -> {
+                val sum = valueType(signature.resultType) as SumType
+                val definition = types.getValue(sum.symbol) as SumDefinition
+                val variant = definition.variants.single { it.name == signature.name }
+                SumConstruction(definition, variant, initializers(variant.fields), origin)
+            }
+        }
+    }
+
     /** The symbol of the declaration that the analyzer bound to this node. */
     fun variable(node: ASTNode): VariableSymbol {
         val id = checkNotNull(session.analysis.resolvedSymbols[node]) { "No resolved symbol for ${node::class.simpleName}" }
@@ -170,6 +265,19 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
      * of another type with that name instead. Both take zero type arguments.
      */
     private fun selectedCallErrors(): List<Diagnostic> {
+        // The legacy route rejects G-14 and value-position when only at TAC generation.
+        // On this test route classify these invalid statement positions as PARSER/SYNTAX_ERROR
+        // before normalization can turn them into valid discarded expressions.
+        fun invalidStatement(node: ASTNode, parent: ASTNode?): Diagnostic? {
+            if (node is WhenExpressionASTNode && parent !is WhenStatementAstNode) {
+                return Diagnostic(DiagnosticCode.SYNTAX_ERROR, "Expected when in statement position", node.place.construct())
+            }
+            if (node is CallFunctionStatementAstNode && node.expression !is FunctionCallExpressionASTNode) {
+                return Diagnostic(DiagnosticCode.SYNTAX_ERROR, "Expected a call statement", node.expression.place.construct())
+            }
+            return node.children().firstNotNullOfOrNull { invalidStatement(it, node) }
+        }
+        invalidStatement(session.root, null)?.let { return listOf(it) }
         val explicit = session.explicitCalls
         val invalid = session.analysis.resolvedCalls.entries.mapNotNullTo(mutableSetOf()) { (call, target) ->
             val written = explicit.byPlace[call.place] ?: return@mapNotNullTo null
@@ -198,6 +306,8 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         val symbol = FunctionSymbol(
             ids.nextFunctionId(), node.name, parameters.map { it.type }, valueType(node.result), origin,
         )
+        val args = node.arguments.map { if (it.isArray) context.arrayOf(it.type) else it.type }
+        check(functions.put(FunctionSignature(node.name, args, node.result), symbol) == null)
         return FunctionHeader(symbol, parameters, node.place.construct())
     }
 
@@ -207,10 +317,9 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         return signatures.zip(session.externalProviders) { signature, provider ->
             val origin = NodeOrigin.External(provider)
             val parameterTypes = signature.args.map(::valueType)
-            ExternalFunction(
-                FunctionSymbol(ids.nextFunctionId(), signature.name, parameterTypes, valueType(signature.resultType), origin),
-                origin,
-            )
+            val symbol = FunctionSymbol(ids.nextFunctionId(), signature.name, parameterTypes, valueType(signature.resultType), origin)
+            check(functions.put(signature, symbol) == null)
+            ExternalFunction(symbol, origin)
         }
     }
 
