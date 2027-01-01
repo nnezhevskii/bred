@@ -67,7 +67,9 @@ fun checkPatterns(
         (sum != null && sum.variants.all { it.id in variants })) { "Incomplete pattern coverage" }
 }
 
+/** No bindings means that only the tag is checked. Otherwise every field has one, in declaration order. */
 private fun VariantPattern.checkBindings(declared: VariantSymbol) {
+    if (bindings.isEmpty()) return
     require(bindings.size == declared.fields.size) { "Expected ${declared.fields.size} bindings for ${declared.name}" }
     val names = mutableSetOf<String>()
     val ids = mutableSetOf<VariableId>()

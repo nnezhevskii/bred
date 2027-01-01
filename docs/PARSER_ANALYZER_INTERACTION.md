@@ -52,7 +52,7 @@ parse → collect → resolve → collect → analyze. Его helper
 | Parser | Синтаксические AST/TypeRef, позиции доступных токенов, нормализация for и synthetic return |
 | Resolver/context | Контекстные TypeSign, metadata продуктов, сумм и конструкторов |
 | TemplateInstantiator | Конкретные generic-типы/функции и instance-методы; уникальность генерируемых имён |
-| Analyzer | Диагностика, expressionTypes, resolvedSymbols, resolvedCalls |
+| Analyzer | Диагностика, expressionTypes, resolvedSymbols, resolvedCalls, resolvedVariants |
 | TAC | Имена хранения из toTacName, выбранные виды вызова и типы результатов, явные глобальные константы |
 | C backend | CVariableNames, отображение функций, structs и вызовы runtime |
 
@@ -60,6 +60,10 @@ parse → collect → resolve → collect → analyze. Его helper
 Наличие destination не определяет вид вызова. Параметр с именем варианта суммы
 остаётся параметром; функция с именем конструктора остаётся функцией, если
 анализатор выбрал её сигнатуру.
+
+`resolvedVariants` содержит вариант, выбранный по типу subject для каждого
+паттерна варианта в when. Символы его привязок лежат в `resolvedSymbols`.
+Сейчас эту таблицу читает только новый frontend, старый TAC её не использует.
 
 Правила операторов общие: `OperatorTypeRules` вызывается специализатором и
 через `TypeValidator` анализатором. Сравнение в generic-аргументе имеет Boolean,

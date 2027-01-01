@@ -2,6 +2,8 @@ package org.nnezh
 
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
+import org.nnezh.bred.ast.FunctionCallExpressionASTNode
+import org.nnezh.bred.ast.VariableExpressionASTNode
 import org.nnezh.bred.common.CallTargetKind
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
@@ -93,6 +95,42 @@ class SemanticRegressionTest {
         assertEquals(CallTargetKind.FUNCTION, targets.getValue("Off").kind)
         assertEquals(CallTargetKind.SUM_CONSTRUCTOR, targets.getValue("On").kind)
         assertEquals("Flag", targets.getValue("Off").signature.resultType.name)
+    }
+
+    @Test
+    fun `analysis records the variant and bindings selected by each pattern`() {
+        val result = analyzeAfterTemplateInstantiation("""
+            type A = Foo(x: Int) | Other
+            type B = First | Foo(y: String, z: Int)
+            fun Foo(x: Int): Int { return x }
+            fun make(): B { return First }
+            fun f(a: A, b: B) {
+                when (a) { Foo -> { } Other -> { } }
+                when (b) { make() -> { } Foo(s, n) -> { Foo(n) } First -> { } }
+            }
+        """.trimIndent()).fold(ifLeft = { error(it.toString()) }, ifRight = { it })
+        val patterns = result.resolvedVariants.entries.associate { (pattern, variant) ->
+            (variant.ownerTypeName to variant.name) to pattern
+        }
+        assertEquals(mapOf(("A" to "Foo") to 0, ("A" to "Other") to 1, ("B" to "Foo") to 1, ("B" to "First") to 0),
+            result.resolvedVariants.values.associate { (it.ownerTypeName to it.name) to it.tag })
+        assertInstanceOf(VariableExpressionASTNode::class.java, patterns.getValue("A" to "Foo"))
+        assertTrue(result.resolvedVariants.keys.none { it in result.resolvedCalls })
+        val (_, number) = (patterns.getValue("B" to "Foo") as FunctionCallExpressionASTNode).arguments
+        // The only read of n is the argument of the ordinary call Foo(n).
+        val call = result.resolvedCalls.keys.single { it is FunctionCallExpressionASTNode && it.name == "Foo" }
+        val read = (call as FunctionCallExpressionASTNode).arguments.single()
+        assertNotSame(number, read)
+        assertEquals(result.resolvedSymbols.getValue(number), result.resolvedSymbols[read])
+    }
+
+    @Test
+    fun `variant written as a call needs every payload binding`() {
+        for (pattern in listOf("Just()", "Just(a, b)")) {
+            assertSingleSemanticError("type M = Nothing | Just(v: Int) fun f(m: M) { when (m) { $pattern -> { } else -> { } } }",
+                SemanticErrorType.TYPE_CHECKER_INCOMPATIBLE_TYPES, FunctionCallExpressionASTNode::class.java)
+        }
+        assertNoSemanticDiagnostics("type M = Nothing | Just(v: Int) fun f(m: M) { when (m) { Just -> { } Nothing() -> { } } }")
     }
 
     @Test

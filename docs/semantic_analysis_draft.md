@@ -29,7 +29,7 @@ Result shape:
 
 The warning-list shape belongs to `analyze`. `analyzeWithResult` returns
 `Right(SemanticAnalysisResult)` with `warnings`, `expressionTypes`,
-`resolvedSymbols`, and `resolvedCalls`. All three fact maps use AST object
+`resolvedSymbols`, `resolvedCalls`, and `resolvedVariants`. All four fact maps use AST object
 identity. Root/TAC compilation currently consumes the facts but does not expose
 warnings in its successful result (G-103).
 
@@ -102,6 +102,8 @@ Each scope contains:
   `IdentityHashMap<ExpressionASTNode, TypeSign>`;
 - shared identity tables `resolvedSymbols` for bindings and `resolvedCalls`
   for selected signatures and target kinds (including bare nullary constructors);
+- a shared identity table `resolvedVariants` from each variant pattern of a `when`
+  to the variant it selected. Value patterns are ordinary expressions and have no entry;
 - registered function signatures;
 - the expected return type for the current function;
 - a flag controlling local control-flow checks.

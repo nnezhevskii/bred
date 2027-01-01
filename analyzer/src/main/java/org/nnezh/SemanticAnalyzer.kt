@@ -69,6 +69,8 @@ data class SemanticAnalysisResult(
     val expressionTypes: Map<ExpressionASTNode, TypeSign>,
     val resolvedSymbols: Map<ASTNode, SymbolId>,
     val resolvedCalls: Map<ExpressionASTNode, ResolvedCallTarget>,
+    /** The variant selected by each variant pattern. Its bindings are in [resolvedSymbols], other patterns are expressions. */
+    val resolvedVariants: Map<ExpressionASTNode, SumVariantDefinition>,
 )
 
 class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
@@ -124,6 +126,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     expressionTypes = scope.expressionTypesSnapshot(),
                     resolvedSymbols = scope.resolvedSymbols,
                     resolvedCalls = IdentityHashMap(scope.resolvedCalls),
+                    resolvedVariants = IdentityHashMap(scope.resolvedVariants),
                 ).right()
             },
         )
@@ -831,6 +834,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
         private val expressionTypeTable: IdentityHashMap<ExpressionASTNode, TypeSign> = IdentityHashMap(),
         val resolvedSymbols: IdentityHashMap<ASTNode, SymbolId> = IdentityHashMap(),
         val resolvedCalls: IdentityHashMap<ExpressionASTNode, ResolvedCallTarget> = IdentityHashMap(),
+        val resolvedVariants: IdentityHashMap<ExpressionASTNode, SumVariantDefinition> = IdentityHashMap(),
         private val registeredFunctions: MutableList<FunctionBinding> = mutableListOf(),
         private val initializingVariables: MutableSet<String> = mutableSetOf(),
 
@@ -852,6 +856,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
             expressionTypeTable = expressionTypeTable, // общий на весь файл
             resolvedSymbols = resolvedSymbols,         // общий на весь файл!
             resolvedCalls = resolvedCalls,
+            resolvedVariants = resolvedVariants,
             registeredFunctions = mutableListOf(),
             initializingVariables = mutableSetOf(),
             expectedReturnType = expectedReturnType,
@@ -1018,6 +1023,7 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                             return buildError(condition, SemanticErrorType.TYPE_CHECKER_INCOMPATIBLE_TYPES).left()
                         }
                         branchScope.put(condition, subjectType)
+                        branchScope.resolvedVariants[condition] = pattern.variant
                         pattern.bindings.zip(pattern.variant.fields).forEach { (binding, field) ->
                             declareVariable(
                                 node = binding,

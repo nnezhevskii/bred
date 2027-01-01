@@ -10,6 +10,7 @@ import org.nnezh.bred.ast.DeclareGlobalVariableASTNode
 import org.nnezh.bred.ast.DeclareProductTypeASTNode
 import org.nnezh.bred.ast.DeclareSumTypeASTNode
 import org.nnezh.bred.ast.DeclareTypeASTNode
+import org.nnezh.bred.ast.FunctionArgument
 import org.nnezh.bred.ast.FunctionCallExpressionASTNode
 import org.nnezh.bred.ast.FunctionDeclAstNode
 import org.nnezh.bred.ast.InstanceDeclAstNode
@@ -102,6 +103,8 @@ private class WrittenType(val type: TypeSign, val origin: () -> NodeOrigin)
 /** The types that belong to this node itself. Parameters belong to their signature, before its result. */
 private fun ASTNode.writtenTypes(): List<WrittenType> {
     fun written(type: TypeSign) = WrittenType(type) { place.construct() }
+    fun signature(arguments: List<FunctionArgument>, result: TypeSign) =
+        arguments.map { WrittenType(it.type) { it.place.construct() } } + WrittenType(result) { place.writtenType() }
     return when (this) {
         is DeclareProductTypeASTNode -> fields.map { (name, type) ->
             WrittenType(type) { place.fields.getValue(name).construct() }
@@ -109,10 +112,8 @@ private fun ASTNode.writtenTypes(): List<WrittenType> {
         // A positional payload is written inside its variant, so the variant is its place.
         is SumTypeVariantASTNode -> typeArguments.map(::written)
         is SumTypeVariantFieldASTNode -> listOf(written(type))
-        is FunctionDeclAstNode ->
-            arguments.map { argument -> WrittenType(argument.type) { argument.place.construct() } } + WrittenType(result) { place.writtenType() }
-        is TypeClassMethodDeclAstNode ->
-            arguments.map { argument -> WrittenType(argument.type) { argument.place.construct() } } + WrittenType(result) { place.writtenType() }
+        is FunctionDeclAstNode -> signature(arguments, result)
+        is TypeClassMethodDeclAstNode -> signature(arguments, result)
         is InstanceDeclAstNode -> listOf(WrittenType(type) { place.writtenType() })
         is DeclareGlobalVariableASTNode -> listOfNotNull(type).map(::written)
         is ScalarVariableInitializationASTNode -> listOf(written(type))

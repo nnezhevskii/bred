@@ -95,7 +95,9 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                 is ArrayDeclarationASTNode -> staticArray(
                     statement, statement.name, statement.type, statement.size, VariableKind.LOCAL, statement.expression,
                 )
-                is BlockAstNode -> BlockExpression(statements(statement, result), statement.place.construct(), discardResult = true)
+                is BlockAstNode -> block(statement, result)
+                is IfStatementAstNode -> ifMatch(statement, result)
+                is WhenStatementAstNode -> whenMatch(statement.expression, result)
                 is ScalarVariableInitializationASTNode -> declaration(
                     statement, statement.name, statement.type, statement.isMutable, VariableKind.LOCAL, statement.expression,
                 )
@@ -126,6 +128,59 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
                 else -> error("Unsupported test statement: ${statement::class.simpleName}")
             }
         }
+
+    private fun block(node: BlockAstNode, result: ValueType) =
+        BlockExpression(statements(node, result), node.place.construct(), discardResult = true)
+
+    /** The source has neither patterns nor branches, so both take the whole `if` as a synthetic place. */
+    private fun ifMatch(node: IfStatementAstNode, result: ValueType): MatchExpression {
+        val generated = node.place.generated()
+        val condition = expression(node.condition)
+        val yes = MatchBranch(ValuePattern(BooleanLiteral(true, generated), generated), block(node.thenBlock, result), generated)
+        val no = node.elseBlock?.let { MatchBranch(ElsePattern(generated), block(it, result), generated) }
+            ?: missingElse(node.place)
+        return MatchExpression(condition, NonEmpty(listOf(yes, no)), node.place.construct(), discardResult = true)
+    }
+
+    private fun whenMatch(node: WhenExpressionASTNode, result: ValueType): MatchExpression {
+        val subject = expression(node.subject)
+        val written = node.branches.map { branch ->
+            val pattern = when (val condition = branch.condition) {
+                null -> ElsePattern(branch.place.elseToken())
+                else -> variantPattern(condition, subject.type) ?: ValuePattern(expression(condition), condition.place.construct())
+            }
+            MatchBranch(pattern, block(branch.bodyBlock, result), branch.place.construct())
+        }
+        // Analysis requires every variant of a sum without else, so there an added branch could only hide a defect.
+        val complete = subject.type is SumType || written.last().pattern is ElsePattern ||
+            written.mapNotNull { ((it.pattern as? ValuePattern)?.value as? BooleanLiteral)?.value }.toSet().size == 2
+        val branches = if (complete) written else written + missingElse(node.place)
+        val sums = types.values.filterIsInstance<SumDefinition>()
+        return MatchExpression(subject, NonEmpty(branches), node.place.construct(), discardResult = true, sums = sums)
+    }
+
+    /** Null when analysis treated the pattern as an ordinary value. A bare variant checks only the tag. */
+    private fun variantPattern(node: ExpressionASTNode, subject: ExpressionType): VariantPattern? {
+        val selected = session.analysis.resolvedVariants[node] ?: return null
+        val sum = types.getValue((subject as SumType).symbol) as SumDefinition
+        check(sum.symbol.name == selected.ownerTypeName) { "Variant ${selected.name} belongs to ${selected.ownerTypeName}" }
+        // Both lists follow the declaration, so the tag is the position of the variant.
+        val variant = sum.variants[selected.tag]
+        val written = (node as? FunctionCallExpressionASTNode)?.arguments.orEmpty()
+        val bindings = written.zip(variant.fields) { binding, field ->
+            val name = (binding as VariableExpressionASTNode).token.lexeme
+            val origin = binding.place.declaredName()
+            val symbol = VariableSymbol(ids.nextVariableId(), name, field.type, false, VariableKind.PATTERN_BINDING, origin)
+            registerVariable(binding, symbol)
+            PatternBinding(field, symbol, origin)
+        }
+        return VariantPattern(variant, bindings, node.place.construct())
+    }
+
+    private fun missingElse(place: NodeLocation): MatchBranch {
+        val end = place.afterEnd()
+        return MatchBranch(ElsePattern(end), UnitLiteral(end), end)
+    }
 
     private fun arrayReference(node: ArrayElementAccessASTNode) =
         VariableReference(variable(node), node.place.declaredName())

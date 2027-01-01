@@ -102,6 +102,25 @@ class PatternTest {
     }
 
     @Test
+    fun bindingsAreEitherAbsentOrComplete() {
+        val tagOnly = payload()
+        val full = payload(binding(x), binding(y))
+        check(type, firstCase, tagOnly)
+        check(type, firstCase, full)
+        check(NeverType, tagOnly, fallback)
+        for (partial in listOf(payload(binding(x)), payload(binding(y)))) {
+            assertThrows<IllegalArgumentException> { check(type, firstCase, partial) }
+            assertThrows<IllegalArgumentException> { check(NeverType, partial, fallback) }
+        }
+        // Without bindings the tag still proves coverage, belongs to the subject and cannot repeat.
+        assertThrows<IllegalArgumentException> { check(type, tagOnly) }
+        assertThrows<IllegalArgumentException> { check(type, tagOnly, full, fallback) }
+        assertThrows<IllegalArgumentException> { check(SumType(second.symbol), tagOnly, fallback) }
+        val swapped = VariantSymbol(pair.id, pair.name, listOf(y, x), source)
+        assertThrows<IllegalArgumentException> { check(type, VariantPattern(swapped, emptyList(), source), fallback) }
+    }
+
+    @Test
     fun variantSnapshotsBindings() {
         val input = mutableListOf(binding(x), binding(y))
         val pattern = VariantPattern(pair, input, source)

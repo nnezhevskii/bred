@@ -23,8 +23,18 @@ internal fun NodeLocation.declaredName(): NodeOrigin =
 internal fun NodeLocation.writtenType(): NodeOrigin =
     NodeOrigin.Source(span(checkNotNull(writtenType) { "No type recorded at $range" }))
 
-/** For a declaration without a token of its own, caused by this construct. */
+/** For a node without a token of its own, caused by this construct. */
 internal fun NodeLocation.generated(): NodeOrigin = NodeOrigin.Synthetic(span(range))
+
+/** The empty place right after the last token, where a missing `else` would start. */
+internal fun NodeLocation.afterEnd(): NodeOrigin = NodeOrigin.Synthetic(span(SourceRange(range.end, range.end)))
+
+/** The `else` token that starts this branch of a `when`. */
+internal fun NodeLocation.elseToken(): NodeOrigin {
+    val start = range.start
+    val length = "else".length
+    return NodeOrigin.Source(span(range.copy(end = start.copy(column = start.column + length, offset = start.offset + length))))
+}
 
 internal fun NodeLocation.returnedUnit(): NodeOrigin {
     val value = span(checkNotNull(unitValue))
