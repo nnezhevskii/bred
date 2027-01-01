@@ -6,8 +6,11 @@ testable output and keeps both public compiler paths working between changes.
 
 ## Start a card in Codex
 
-Use the requested skill name and one card ID. Only the combined workflow
-delegates. When the user requests bred-run, explicitly spawn one independent
+Only bred-run accepts an explicit inclusive range, for example
+`bred-run B013-B015`. It schedules B013, B014 and B015 in order in the
+same writer session. Each is a separate assignment with its own scope,
+verification, review and decision. The standalone skills take one card.
+Only bred-run delegates. For each active card explicitly spawn one independent
 review subagent with a clean context after successful mandatory verification.
 Use the same checkout and wait for its response. This instruction authorizes
 that review step only. Never delegate a standalone writer or review task.
@@ -27,12 +30,16 @@ The initial review counts as round one. Between rounds the writer may fix
 in-scope findings, supply missing evidence or challenge findings with reasons.
 Only the reviewer can close a finding. Follow the immediate escalation rules
 in bred-run. Report every disagreement, including resolved ones, in chat.
-Never stage, commit, publish or advance to the next card in this workflow.
+Never stage, commit or publish. Only the bred-run coordinator may advance,
+and only to the next explicitly requested card after the current card
+has passed its full checks and independent review. Stop on any escalation.
+The one-card scope in the plan and card templates governs each individual
+assignment. The explicit range authorizes only their sequential scheduling.
 
 For a numbered implementation or review, include this line in your first
 progress update, replacing the placeholders with the actual role and card.
 
-`Bred rules r8 | <writer or reviewer> | <card ID>`
+`Bred rules r8-batch | <writer or reviewer> | <card ID>`
 
 Use the revision printed here only when these instructions are available.
 If you had to open this file manually because the instructions were missing
@@ -56,7 +63,7 @@ rule IDs. For test-only work, say which regression the test should catch
 and that the compiler itself will stay unchanged.
 
 Continue immediately unless the user explicitly requested a pause. Give
-the explanation once per assignment, including in the combined workflow.
+the explanation once per card, including every card of a range.
 Standalone verification and read-only review do not need this introduction.
 
 ## Pick the role from the request
@@ -80,7 +87,7 @@ Preserve unrelated work, including untracked files.
 
 - **Scope.** For B001 through B109 use `docs/typed-ast/cards/Bnnn.md` or the
   supplied card. Read the prerequisite, implementation, proof and scope sections.
-  Check the previous result in code. Complete only the requested number.
+  Check the previous result in code. Work only on the current card.
 - **Target behavior.** Use the matching strict specification, normally
   `docs/typed-ast/Bred-Typed-AST-v2.md`. The original 109 cards target revision
   2.2. Check the applicable behavior changes in section 10 and acceptance cases
@@ -183,4 +190,4 @@ only the root, whose test sources are restricted to
 Run the card's focused checks and final verification without waiting for a
 second prompt. Send one self-contained report that a fresh reviewer can audit
 without the build directory. Identify unverified requirements and a rollback
-limited to this change. Stop after the assigned card.
+limited to this change. Return control to bred-run after each card. Otherwise stop.

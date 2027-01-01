@@ -1,14 +1,92 @@
 ---
 name: bred-run
-description: Run one complete Bred card on explicit request. Implement, verify and reconcile findings with one independent reviewer for at most three rounds. Report all disagreements and escalate unresolved decisions. Exclude standalone commands.
+description: Run a single Bred card or an explicit inclusive queue such as bred-run B013-B015. Implement and verify each in order, get independent review for each, and stop on escalation. Never batch standalone skills.
 ---
 
-# One card, at most three independent review decisions
+# Run one Bred card or an ordered queue
+
+## Queue coordinator
+
+The parent stays in the same writer chat. Never stage, commit, publish,
+switch branches, open a PR, discard user edits or start work in parallel.
+Keep the r8 single-card behavior for a single ID.
+
+### Parse the request before edits
+
+- Accept B001 through B109. Accept one ID, an inclusive ascending range
+  (B013-B015, B013–B015 or B013—B015), or an explicit contiguous list
+  (B013 B014 B015 or B013, B014, B015). Normalize case and spaces.
+  A range with equal endpoints is a single card.
+- Only use the command arguments. Never infer IDs from logs, examples,
+  prerequisites or the previous queue. Reject mixed forms, duplicates,
+  gaps, descending order, missing endpoints and out-of-range IDs. Tell
+  the owner why and do no work. Never fill gaps in a list or reorder it.
+- Resolve every requested card and the matching strict specification.
+  Check IDs, revision and prerequisite links before edits. If anything is
+  missing or inconsistent, stop before the first change. Check the first
+  prerequisite in the checkout. For subsequent cards check the actual
+  predecessor result when the card becomes active.
+- Announce the exact queue in Russian. Do not ask for routine confirmation.
+  Read detailed rules and code for the active card only. Do not pre-implement
+  later work. Honor explicit owner stops and mandatory stage gates.
+
+### Execute one assignment at a time
+
+For each ID, run sections 1–4 below with that single ID. The limits in the
+card and in bred-implement apply to the individual assignment. Only this
+coordinator schedules the next assignment, after its predecessor returns
+APPROVED. Repeat the Russian pre-work explanation for each card.
+
+1. Before editing, record the current HEAD, staged and unstaged status,
+   tracked diff, untracked paths and the last accepted checkpoint. Keep
+   exact pre-edit contents for affected paths, including pre-existing
+   untracked files. Mark paths absent at entry as new. Preserve additions,
+   deletions, renames and mode changes. Keep snapshots in memory or private
+   temporary storage outside the checkout. Never use reset, stash, git add
+   or a commit as a checkpoint.
+2. Compute the current card's patch from that entry state to the current
+   contents, including previously untracked files. Provide the patch and
+   relevant before-state to the reviewer in every round. A cumulative
+   git diff HEAD alone is insufficient. If separation becomes unreliable,
+   stop and escalate. A prior approval covers only the reviewed state.
+3. Run all required checks per card. Start a fresh reviewer per card with
+   a unique task name. Reuse that reviewer only for this card's R2 and R3.
+   Reset the round count only after approval and transition to a new ID.
+   Keep the verdict, report summary, affected paths and ledger keyed by
+   card and finding ID (for example B013/F01). Do not carry approval,
+   test counts or a reviewer's context into the next assignment.
+4. After approval, post the per-card outcome in Russian and retain the
+   accepted state for the next comparison. Confirm the checkout still
+   matches it before continuing. Proceed automatically to the next named
+   ID only. Never skip a blocked card. If an explicit stage gate requires
+   human acceptance, pause there and report the remaining queue.
+
+### Stop and resume
+
+Any escalation, unavailable fresh reviewer, exhausted agent capacity,
+unexpected workspace drift or missing mandatory proof stops the queue.
+Preserve approved work and the unfinished diff. Never silently replace a
+reviewer or weaken verification to finish more cards. Do not start the
+next card while the current one is unresolved.
+
+For a multi-card run finish with a Russian table, one row per requested ID:
+card, APPROVED / ESCALATED / NOT_STARTED, changed files, review rounds,
+passed / failures / errors / skipped, open findings. Use a dash for unknown
+counts. Include the disagreement log even for resolved findings. Report
+the last approved card and the first unfinished card. Do not sum repeated
+builds. Only report overall APPROVED when every requested ID was approved.
+Otherwise state the blocker and the exact remaining IDs. Never claim commits.
+
+Resume only on an explicit owner request. Reconfirm the last accepted state,
+the current delta and prior rounds. Do not replay approved cards. If the
+current reviewer or checkpoint was lost, require an owner decision before
+a fresh review. Never erase open findings or silently reset the round limit.
+
+## Per-card workflow
 
 The parent is the writer. Use one fresh reviewer for this card and keep the
 same reviewer for all rounds. R1 is the initial review. R2 and R3 are the
-only possible follow-ups. Never stage, commit, publish or start another card.
-Keep the working changes available to the owner. Never discard unrelated work.
+only possible follow-ups. Never advance on the writer's judgment alone.
 
 ## 1. Prepare and verify
 
@@ -65,7 +143,7 @@ A progress update or timeout is not a verdict.
 
 ## 3. Reconcile
 
-Maintain one in-chat ledger throughout this run. Track each ID, first round,
+Maintain one in-chat ledger for this card. Track each ID, first round,
 finding, supporting rule or location, writer response per round, reviewer
 decision and current state. Preserve disagreements even after resolution.
 Only the reviewer may close an item. Never delete or silently merge findings.
@@ -99,7 +177,7 @@ Apply these rules in order after every response.
 
 ## 4. Report in Russian in this chat
 
-Start with APPROVED or ESCALATED and the card ID. Include the number of actual
+For this card start with APPROVED or ESCALATED and its ID. Include the number of actual
 review decisions out of three, reviewer task name and last exact verdict line
 if available. State what changed, where to inspect it, passed, failures, errors,
 skipped, native limitations and any missing verification. Keep changes in the

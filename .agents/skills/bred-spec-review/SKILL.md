@@ -1,6 +1,6 @@
 ---
 name: bred-spec-review
-description: Independently review a Bred implementation against its card, specification, Git diff and pasted verification report in a fresh chat or as the assigned reviewer for subsequent rounds of one bred-run. Static review only. Never rerun builds or tests.
+description: Independently review a Bred implementation against its card, specification, Git diff and pasted verification report in a fresh chat or as the assigned reviewer for subsequent rounds of one assigned card. Static review only. Never rerun builds or tests.
 ---
 
 # Review the code and the writer's evidence
@@ -26,6 +26,17 @@ inspect `git diff HEAD` and `git status --short --untracked-files=all`.
 Open relevant untracked files separately. For committed changes also inspect
 `git diff <base> HEAD` using the actual comparison base. Account for pre-existing
 edits. If only a patch is available, say what it omits and review what you can.
+
+## Reviewing one card from a queue
+
+Your assignment is one ID only. HEAD may be identical across the entire
+queue. Compare the supplied before-state and per-card patch to the actual
+working tree, including changed untracked files and deletions. Use the
+cumulative diff to check interactions and scope. Attribute prior changes
+to their original baseline. Check that the active change preserves earlier
+accepted behavior. If you cannot separate this card from prior edits or
+its evidence belongs to another card, report INSUFFICIENT_EVIDENCE.
+Never approve a range, start another card or execute the writer's checks.
 
 ## 2. Trace the implementation
 

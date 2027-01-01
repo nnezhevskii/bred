@@ -9,6 +9,15 @@ Run the checks yourself from the Bred root on JDK 25. Use `.\gradlew.bat`
 on Windows. Keep evidence for the final version of the change. After editing
 again, repeat affected checks and the full build.
 
+## Range isolation
+
+Verify only the active card. Use its pre-card working tree as the comparison
+base, even when HEAD is unchanged. For each card run fresh focused checks,
+required dependency checks and the full build. Save this card's evidence
+before another invocation overwrites XML. Never reuse another card's run,
+sum repeated suites across cards or treat a later green build as proof of
+an earlier checkpoint. Label the report with the current ID and predecessor.
+
 ## 1. Identify the change and run the checks
 
 1. Record the card, specification revision, comparison base, HEAD, operating

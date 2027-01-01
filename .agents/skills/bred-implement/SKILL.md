@@ -6,7 +6,11 @@ description: Implement one Bred Typed AST card B001 through B109 in the writer c
 # Implement one card
 
 A request such as `bred-implement B001` assigns exactly one card. Keep the
-work in this checkout. Do not commit, publish, or move to the next card.
+work in this checkout. Do not commit, publish, or choose another card. A standalone invocation
+accepts one ID only. In a range, return to bred-run after the current
+assignment. Treat earlier approved, uncommitted changes as the starting
+state. Capture the original contents of every file before its first edit
+on this card, including files created by an earlier card.
 
 ## Establish scope
 
