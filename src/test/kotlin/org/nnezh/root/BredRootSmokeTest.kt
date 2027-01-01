@@ -2,11 +2,13 @@ package org.nnezh.root
 
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.nnezh.BredToCCompilerFactory
 import org.nnezh.StandardLibraryProvider
 import org.nnezh.bred.common.ExternalFunctionSpecs.ExternalFunctionSpec
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
+import org.nnezh.org.nnezh.compiler.TACCompilerImpl
 import kotlin.io.path.writeText
 
 class BredRootSmokeTest : NativeProgramTestSupport() {
@@ -93,6 +95,25 @@ class BredRootSmokeTest : NativeProgramTestSupport() {
             },
             ifRight = { error("Expected a library error, got C code: $it") },
         )
+    }
+
+    @Test
+    fun explicitTypeMustAgreeWithInferenceOnBothPaths() {
+        val compiler = TACCompilerImpl()
+        fun source(call: String) = """
+            fun id<T>(v: T): T { return v }
+            fun main(): Int { val a: Int = id<Int>(42) return $call }
+        """.trimIndent()
+        val ok = source("id(a)")
+        assertTrue(compiler.compile(ok).isNotEmpty())
+        assertTrue(compile(ok).any { it.startsWith("int main(") })
+
+        val bad = source("id<Double>(42)")
+        val message = "id: explicit T is Double, inferred Int"
+        val errors = compilerResult(bad).leftOrNull()
+        assertTrue(errors?.single()?.contains(message) == true, errors.toString())
+        val error = assertThrows<IllegalStateException> { compiler.compile(bad) }
+        assertTrue(message in error.message.orEmpty(), error.message)
     }
 
     private fun compilerResult(source: String, provider: StandardLibraryProvider = StandardLibraryProvider()) =

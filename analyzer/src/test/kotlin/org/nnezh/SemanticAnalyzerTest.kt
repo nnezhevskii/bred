@@ -1977,6 +1977,21 @@ class SemanticAnalyzerTest {
     }
 
     @Test
+    fun `nested for warns about its counter but not about the saved bound`() {
+        fun shadowed(source: String) = analyze(source).fold(
+            ifLeft = { error("expected successful analysis, got $it") },
+            ifRight = { it },
+        ).map { it.type to (it.where as ScalarVariableInitializationASTNode).name }
+        val counter = SemanticErrorType.VARIABLE_OVERSHADOW to "i"
+
+        assertEquals(listOf(counter), shadowed("fun f() { for (i in 0 to 3) { for (i in 0 to 7) { } } }"))
+        assertEquals(listOf(counter, counter), shadowed("fun f() { for (i in 0 to 3) { for (i in 0 to 7) { for (i in 0 to 9) { } } } }"))
+        assertEquals(listOf(counter), shadowed("fun f() { for (i in 0 to 3) { val i: Int = 1 } }"))
+        assertEquals(listOf(counter), shadowed("fun f(i: Int) { for (i in 0 to 3) { } }"))
+        assertEquals(emptyList<Any>(), shadowed("fun f() { for (i in 0 to 3) { for (j in 0 to 7) { } } }"))
+    }
+
+    @Test
     fun `global array declaration and element access share a global symbol`() {
         val analysis = analyzeAfterTemplateInstantiation("val a: Int[1] = [9] fun f(): Int { return a[0] }")
             .fold(ifLeft = { error("expected successful analysis, got $it") }, ifRight = { it })

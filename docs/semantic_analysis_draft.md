@@ -204,6 +204,7 @@ For scalar local declarations:
 3. Register the declaration once. A name already in the current scope produces
    `VARIABLE_REDECLARATION`; a name found only in a parent scope produces
    `VARIABLE_OVERSHADOW`. Successful registration allocates the binding's symbol ID.
+   The saved right border of a `for` has no name in the source and never produces this warning.
 
 The same redeclaration and shadowing policy is used for global scalar
 variables.

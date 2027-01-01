@@ -164,9 +164,11 @@ class ForProjectionTest {
         val last = parts(second)
         val all = listOf(outer, inner, last).flatMap { listOf(it.counter.symbol, it.limit.symbol) }
         assertEquals(6, all.map { it.id }.toSet().size)
-        // Analysis warns about both inner declarations, and neither warning is lost.
-        assertEquals(listOf(DiagnosticCode.VARIABLE_OVERSHADOW, DiagnosticCode.VARIABLE_OVERSHADOW), result.warnings.map { it.category })
-        assertEquals(listOf(inner.counter.symbol.origin, inner.limit.symbol.origin), result.warnings.map { it.origin })
+        // The saved bound also hides the outer one, but its name is not in the source (D01).
+        val warning = result.warnings.single()
+        assertEquals(DiagnosticCode.VARIABLE_OVERSHADOW, warning.category)
+        assertEquals("Semantic warning VARIABLE_OVERSHADOW: variable overshadow in initializer for 'i: Int'.", warning.message)
+        assertEquals(inner.counter.symbol.origin, warning.origin)
         assertEquals(NodeOrigin.Synthetic(span(source, "7")), inner.limit.symbol.origin)
     }
 

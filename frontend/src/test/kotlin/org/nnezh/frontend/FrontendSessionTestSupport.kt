@@ -17,23 +17,27 @@ import org.nnezh.lexer.Lexer
 import org.nnezh.typedast.NonEmpty
 import org.nnezh.typedast.TypeDefinition
 
-/** The first failed step. So far only the check of type arguments reports diagnostics. */
+/** The first failed step, with structured diagnostics for written types and conflicting type arguments. */
 internal class PreparationFailure(val messages: List<String>, val errors: List<Diagnostic> = emptyList())
 
-/** The only preparation. Checks the type arguments of R0 before the legacy phases, which run in the order of A02. */
+/** The only preparation. Checks the written types of R0 before the legacy phases, which run in the order of A02. */
 private fun prepare(
     r0: ProgramRoot,
     externals: List<ExternalFunctionSpec>,
     providers: List<String>,
 ): Either<PreparationFailure, FrontendSession> = either {
-    val mismatches = checkTypeArguments(r0, externals.map { it.name }.toSet())
-        .mapLeft { PreparationFailure(listOf(it.message)) }.bind()
-    if (mismatches.isNotEmpty()) raise(PreparationFailure(mismatches.map { it.message }, mismatches))
+    val typeErrors = checkTypeArguments(r0, externals.map { it.name }.toSet())
+    if (typeErrors.isNotEmpty()) raise(PreparationFailure(typeErrors.map { it.message }, typeErrors))
 
     val c0 = ProgramContextCollector(externals).collect(r0)
     val r1 = ProgramTypeResolver(c0).resolve(r0).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
     val c1 = ProgramContextCollector(externals).collect(r1)
-    val r2 = TemplateInstantiator(c1).instantiate(r1).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
+    val r2 = TemplateInstantiator(c1).instantiate(r1).mapLeft { error ->
+        val mismatch = error.typeArgumentMismatchAt?.let {
+            Diagnostic(DiagnosticCode.TYPE_INFERENCE_FAILED, error.message, it.construct())
+        }
+        PreparationFailure(listOf(error.message), listOfNotNull(mismatch))
+    }.bind()
     val c2 = ProgramContextCollector(externals).collect(r2)
     val r3 = ProgramTypeResolver(c2).resolve(r2).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
     val analysis = SemanticAnalyzer(c2).analyzeWithResult(r3)

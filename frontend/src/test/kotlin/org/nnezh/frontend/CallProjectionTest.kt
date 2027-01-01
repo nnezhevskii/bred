@@ -39,6 +39,20 @@ class CallProjectionTest {
     }
 
     @Test
+    fun semanticFailurePrecedesInvalidCallStatementCheck() {
+        fun source(body: String) = "fun f(): Int { return 1 } fun main() { $body }"
+        val errors = prepareSession(source("val x: Int = missing f() + 1")).leftOrNull()
+        assertTrue(errors?.single()?.contains("UNKNOWN_VARIABLE") == true, errors.toString())
+
+        val failure = buildProgram(source("val x: Int = 0 f() + 1")) as FrontendResult.Failure
+        assertEquals(DiagnosticCode.SYNTAX_ERROR, failure.errors.single().category)
+        val program = (buildProgram(source("val x: Int = 0 f()")) as FrontendResult.Success).program
+        val main = program.functions.single { it.symbol.name == "main" }
+        val discarded = main.steps()[1] as DiscardExpression
+        assertSame(program.functions.single { it.symbol.name == "f" }.symbol, (discarded.value as CallExpression).target)
+    }
+
+    @Test
     fun invalidStatementPositionsAreRejectedBeforeNormalization() {
         for ((statement, message) in listOf("f() + 1" to "call", "return when (1) { else -> {} }" to "when")) {
             val source = "fun f(): Int { return 1 } fun main() { $statement }"

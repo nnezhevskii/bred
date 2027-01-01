@@ -145,9 +145,8 @@ class TemplateInstantiator(
 
     private fun generateTemplateFunction(
         template: FunctionDeclAstNode,
-        argumentTypes: List<TypeSign>,
+        mapping: Map<String, TypeSign>,
     ): FunctionDeclAstNode {
-        val mapping = inferGenericMapping(template, argumentTypes)
         val replacedArguments = template.arguments.map { it.replaceTypes(mapping) }
         val replacedResult = replaceType(template.result, mapping)
         val key = TemplateInstanceKey(template.name, replacedArguments.map { it.scopeType() }, replacedResult)
@@ -298,7 +297,20 @@ class TemplateInstantiator(
 
         templates[expression.name]?.let { template ->
             val argumentTypes = expression.arguments.map { inferType(it, scope, rewriteContext) }
-            val generated = generateTemplateFunction(template, argumentTypes)
+            val mapping = inferGenericMapping(template, argumentTypes)
+            // Validate each call before the specialization cache can hide a conflicting request.
+            // Arity is a separate check on R0 in the typed frontend.
+            if (transformedTypeArguments.size == template.genericParams.size) {
+                template.genericParams.forEachIndexed { index, parameter ->
+                    val explicit = transformedTypeArguments[index]
+                    val inferred = replaceType(mapping.getValue(parameter.name), emptyMap())
+                    if (explicit != inferred) {
+                        val message = "${template.name}: explicit ${parameter.name} is ${explicit.render()}, inferred ${inferred.render()}"
+                        throw InstantiationAbort(ASTError(message, expression.location))
+                    }
+                }
+            }
+            val generated = generateTemplateFunction(template, mapping)
             return FunctionCallExpressionASTNode(generated.name, transformedArguments).atLocationOf(expression)
         }
 

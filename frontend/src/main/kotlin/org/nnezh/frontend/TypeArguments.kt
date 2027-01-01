@@ -1,9 +1,5 @@
 package org.nnezh.frontend
 
-import arrow.core.Either
-import arrow.core.left
-import arrow.core.right
-import org.nnezh.bred.ast.ASTError
 import org.nnezh.bred.ast.ASTNode
 import org.nnezh.bred.ast.ArrayDeclarationASTNode
 import org.nnezh.bred.ast.DeclareGlobalVariableASTNode
@@ -31,20 +27,20 @@ private val builtInParameterCounts = with(TypeNames) {
 }
 
 /**
- * Checks the number of type arguments wherever they are written, including unused templates.
+ * Checks the names and the number of arguments of types wherever they are written, including unused templates.
  * Takes R0 before its context is collected: the collector and type resolution reject a wrong `Array`
  * with their own message, and specialization erases the templates and the arguments of calls.
- * Left is a name that does not resolve anywhere in the program: type resolution is the earlier stage,
- * so that error comes first. The errors of one file are in source order.
+ * A name that does not resolve is reported alone, because type resolution is the earlier stage.
+ * The other errors of one file are in source order.
  */
-internal fun checkTypeArguments(root: ProgramRoot, externalNames: Set<String>): Either<ASTError, List<Diagnostic>> {
+internal fun checkTypeArguments(root: ProgramRoot, externalNames: Set<String>): List<Diagnostic> {
     // Built-in names cannot be redefined.
     val counts = root.types.associate { it.name to it.genericParams.size } + builtInParameterCounts
     val nodes = buildList { root.collectScoped(emptySet(), this) }
-    nodes.firstNotNullOfOrNull { it.unresolvedName(counts.keys) }?.let { return ASTError(it).left() }
+    nodes.firstNotNullOfOrNull { it.nameError(counts.keys) }?.let { return listOf(it) }
 
     val callees = CalleeParameterCounts(root, externalNames)
-    return nodes.flatMap { callees.errors(it.node) + it.typeErrors(counts) }.inSourceOrder().right()
+    return nodes.flatMap { callees.errors(it.node) + it.typeErrors(counts) }.inSourceOrder()
 }
 
 /** The calls of R0 written with type arguments. Specialization keeps their places but not the arguments. */
@@ -72,8 +68,9 @@ private val Diagnostic.span get() = (origin as NodeOrigin.Source).span
 
 /** A node with the names of the type parameters visible in it. */
 private class ScopedNode(val node: ASTNode, val parameters: Set<String>) {
-    fun unresolvedName(known: Set<String>): String? =
-        node.writtenTypes().firstNotNullOfOrNull { it.type.unresolvedName(known, parameters) }
+    fun nameError(known: Set<String>): Diagnostic? = node.writtenTypes().firstNotNullOfOrNull { written ->
+        written.type.nameError(known, parameters)?.let { (code, message) -> Diagnostic(code, message, written.origin()) }
+    }
 
     /** Expects every name to be resolved, so [counts] must cover them all. */
     fun typeErrors(counts: Map<String, Int>): List<Diagnostic> = node.writtenTypes().flatMap { written ->
@@ -124,10 +121,12 @@ private fun ASTNode.writtenTypes(): List<WrittenType> {
 }
 
 /** Uses the messages of `TypeRegistry`, which reports them only after the count of `Array`. */
-private fun TypeSign.unresolvedName(known: Set<String>, parameters: Set<String>): String? = when {
-    name in parameters -> if (arguments.isEmpty()) null else "Generic type '$name' cannot have type arguments"
-    name !in known -> "Unknown type '$name'"
-    else -> arguments.firstNotNullOfOrNull { it.unresolvedName(known, parameters) }
+private fun TypeSign.nameError(known: Set<String>, parameters: Set<String>): Pair<DiagnosticCode, String>? = when {
+    name in parameters ->
+        if (arguments.isEmpty()) null
+        else DiagnosticCode.TYPE_PARAMETER_HAS_ARGUMENTS to "Generic type '$name' cannot have type arguments"
+    name !in known -> DiagnosticCode.UNKNOWN_TYPE to "Unknown type '$name'"
+    else -> arguments.firstNotNullOfOrNull { it.nameError(known, parameters) }
 }
 
 private fun TypeSign.withArguments(): List<TypeSign> = listOf(this) + arguments.flatMap { it.withArguments() }

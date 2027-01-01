@@ -470,6 +470,8 @@ for (i in lo to hi) B →
 
 **D01.** Предупреждения, собранные до ошибки, сохранять и при Failure. CLI печатает их однократно в stderr в порядке списка, затем туда же ошибки. Не смешивать с генерируемым C и stdout программы. Проверять отдельно накопление, доставку и форматирование. Не дублировать диагностику между фасадами.
 
+Решение владельца от 1 января 2027 года. VARIABLE_OVERSHADOW относится только к именам, записанным в исходнике. Переменная, которую добавила развёртка for, предупреждения не даёт. Во вложенных `for (i in 0 to 3) { for (i in 0 to 7) { } }` предупреждение одно, о внутреннем счётчике `i`, а сохранённая граница его не вызывает.
+
 ~~~text
 DiagnosticStage = ENVIRONMENT | LEXER | PARSER | TYPE_RESOLUTION
                 | MONOMORPHIZATION | SEMANTIC_ANALYSIS | MODEL_VALIDATION
@@ -483,11 +485,25 @@ Warning(stage: DiagnosticStage, code: String, message: String, origin: NodeOrigi
 |---|---|
 | ENVIRONMENT | UNKNOWN_EXTERNAL_TYPE, EXTERNAL_TYPE_ARITY_MISMATCH, INVALID_EXTERNAL_SIGNATURE, DUPLICATE_EXTERN_SIGNATURE |
 | LEXER | UNPAIRED_SURROGATE для S8 |
-| TYPE_RESOLUTION | REDEFINE_TYPE, RESERVED_TYPE_NAME для S1, CYCLIC_VALUE_LAYOUT для S6 после специализации |
-| MONOMORPHIZATION | AMBIGUOUS_TEMPLATE_VARIANT, SPECIALIZATION_NAME_COLLISION, RECURSIVE_TYPE_SPECIALIZATION, TYPE_ARGUMENT_COUNT_MISMATCH для S13 |
+| TYPE_RESOLUTION | UNKNOWN_TYPE, TYPE_PARAMETER_HAS_ARGUMENTS, REDEFINE_TYPE, RESERVED_TYPE_NAME для S1, CYCLIC_VALUE_LAYOUT для S6 после специализации |
+| MONOMORPHIZATION | AMBIGUOUS_TEMPLATE_VARIANT, SPECIALIZATION_NAME_COLLISION, RECURSIVE_TYPE_SPECIALIZATION, TYPE_ARGUMENT_COUNT_MISMATCH для S13, TYPE_INFERENCE_FAILED, MISSING_INSTANCE, AMBIGUOUS_TYPECLASS_METHOD, INVALID_TYPECLASS, INVALID_INSTANCE |
 | SEMANTIC_ANALYSIS | REDEFINE_FUNCTION, VARIABLE_REDECLARATION, EMPTY_ARRAY_ACCESS, UNSAFE_ARRAY_STORE, UNSAFE_ARRAY_RETURN и остальные действующие категории анализатора. Предупреждение VARIABLE_OVERSHADOW |
 
 Для F08 этап описывает категорию ошибки, даже если проверку пришлось выполнить раньше заполнения реестра. Для сообщения о типах показывать внутренний NeverType как `<never>`, пользовательский тип Never — как `Never`. Не выводить смысл символа из текста диагностики.
+
+**Коды разрешения типов и специализации.** Решение владельца от 1 января 2027 года. Такая ошибка исходника даёт Failure с кодом из таблицы, а не InternalError. Тексты сообщений базы сохраняются.
+
+| Код | Случаи |
+|---|---|
+| UNKNOWN_TYPE | Имя типа нигде не объявлено, например `fun f(x: Ghost) {}` |
+| TYPE_PARAMETER_HAS_ARGUMENTS | У параметра типа записаны аргументы, например `T<Int>` |
+| TYPE_INFERENCE_FAILED | Специализатор не смог вывести тип выражения или аргументы типа шаблона: нет типа у переменной, поля, оператора, пустого массива или вызова, неверное число аргументов значения у шаблона функции, противоречивые типы для одного параметра |
+| MISSING_INSTANCE | Для типа первого аргумента нет instance нужного typeclass |
+| AMBIGUOUS_TYPECLASS_METHOD | Метод с этим именем подходит из нескольких typeclass |
+| INVALID_TYPECLASS | Повтор typeclass или метода в нём |
+| INVALID_INSTANCE | Неизвестный typeclass, повтор instance или метода, нет требуемого метода, лишний или шаблонный метод, сигнатура не совпадает с контрактом |
+
+Для UNKNOWN_TYPE и TYPE_PARAMETER_HAS_ARGUMENTS сообщается первая найденная ошибка. Origin — Source той же конструкции, что и для числа аргументов типа ниже.
 
 **Число аргументов типа.** Решение владельца от 1 января 2027 года по A-04. Каждый известный тип получает ровно столько аргументов, сколько объявлено. Правило одно для пользовательских и встроенных типов, включая Array, и действует на любой глубине вложенности. При `type Box<T>(x: T)` поля `b: Box`, `b: Box<Int, Long>`, `x: Int<Long>` и `a: Array<Box>` дают Failure с кодом TYPE_ARGUMENT_COUNT_MISMATCH. Сообщение содержит имя типа, ожидаемое и фактическое число, origin — Source исходного поля. Для позиционного payload это Source варианта. Объявления типов проверяются до специализации, включая неиспользуемые шаблоны. Ошибка разрешения имён относится к более ранней стадии и сообщается первой. Ни одно определение при такой ошибке не публикуется. Старые фасады до переключения сохраняют прежнее поведение.
 
@@ -659,6 +675,25 @@ P  = TypedASTBuilder.build(R3, C2, F)
 | S13 | Отклонять неверное число аргументов типа по D01 | Сейчас `b: Box` и `x: Int<Long>` проходят анализ и падают только в CTranspile, `b: Box<Int, Long>` отклоняет специализатор. Вызовы `id<Int, Long>(42)` и `one<Int>(42)` сейчас принимаются, лишние аргументы игнорируются. Контроль — `b: Box<Int>` и `id<Int>(42)`. Правило действует в новом frontend, старые фасады не меняются |
 
 **Отложенные изменения.** Не расширять грамматику, специализатор за пределами S11–S12, backend, ABI, runtime, анализ времени жизни или проверку границ. Сохранить отказ для недопустимой позиции блочного when, которую базовая версия пропускала до TAC, с предметной диагностикой. Любой дополнительный перенос стадии документировать и тестировать отдельно.
+
+**Явная подстановка функции (AUD-06, решение владельца).** При специализации
+вызова шаблонной функции с полным списком аргументов типа каждый из них
+должен совпадать с типом, выведенным для соответствующего параметра в порядке
+объявления. Проверять каждый вызов, включая повторное использование готовой
+специализации. Для `fun id<T>(x: T): T { return x }` отклонять
+`id<Double>(42)` на обоих путях. В новом frontend выдавать
+`MONOMORPHIZATION / TYPE_INFERENCE_FAILED` с Source вызова и указанием
+параметра, явного и выведенного типов. Сохранить `id<Int>(42)`, `id(42)`
+и отдельные правила арности S13. Вывод типов не расширять.
+
+**Позиция инструкции (E07).** Старый путь отклоняет `f() + 1` как инструкцию и
+`return when (1) { else -> {} }` при генерации TAC. В новом frontend
+TypedASTBuilder проверяет эти формы после успешного семантического анализа,
+до нормализации. Метка `PARSER / SYNTAX_ERROR` обозначает вид нарушения,
+а не момент проверки. Если в том же теле написано
+`val x: Int = missing f() + 1`, анализ останавливает подготовку с единственной
+ошибкой `UNKNOWN_VARIABLE`. Здесь `f` объявлена как функция без аргументов
+с результатом Int. Отдельная инструкция `f()` допустима.
 
 ## 11. Эталонные программы
 

@@ -1352,7 +1352,9 @@ class SemanticAnalyzer(val globalContext: ProgramGlobalContext) {
                     )
                 ).left()
             }
-            warnings.add(SemanticError.SemanticWarning(node, SemanticErrorType.VARIABLE_OVERSHADOW))
+            // The saved bound of a `for` is hidden only by another saved bound, and neither name is in the source.
+            val isGenerated = node.location?.let { it.synthetic && it.nameRange == null } == true
+            if (!isGenerated) warnings.add(SemanticError.SemanticWarning(node, SemanticErrorType.VARIABLE_OVERSHADOW))
         }
         // Capture the source binding before any later shadowing. A var can be
         // rebound to local storage, so its initializer alone is insufficient.
