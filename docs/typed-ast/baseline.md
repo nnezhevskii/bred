@@ -272,8 +272,8 @@ EXTERNAL_TYPE_ARITY_MISMATCH и UNKNOWN_EXTERNAL_TYPE. С `t = i` получен
 [shock]: ../../tac/src/test/kotlin/org/nnezh/lltag/TACInstructionSequenceTest.kt#L732
 [global]: ../../tac/src/test/kotlin/org/nnezh/lltag/TACInstructionSequenceTest.kt#L30
 [extern]: ../../parser/src/test/kotlin/org/nnezh/bred/context/ProgramGlobalContextTest.kt#L177
-[left]: ../../src/test/kotlin/org/nnezh/root/BredRootSmokeTest.kt#L54
-[maybe]: ../../src/test/kotlin/org/nnezh/root/BredRootSmokeTest.kt#L28
+[left]: ../../src/test/kotlin/org/nnezh/root/BredRootSmokeTest.kt#L78
+[maybe]: ../../src/test/kotlin/org/nnezh/root/BredRootSmokeTest.kt#L31
 [cycle]: ../../src/test/kotlin/org/nnezh/root/BredCompilationFactoryTest.kt#L175
 [rec]: ../../src/test/kotlin/org/nnezh/root/BredCompilationFactoryTest.kt#L146
 [field]: ../../src/test/kotlin/org/nnezh/root/BredCompilationFactoryTest.kt#L126
