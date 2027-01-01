@@ -12,10 +12,14 @@ repositories {
 
 dependencies {
     api(project(":typed-ast"))
+    implementation(project(":common"))
     implementation(project(":lexer"))
     implementation(project(":parser"))
     implementation(project(":analyzer"))
 
+    testImplementation(project(":"))
+    testImplementation(project(":tac"))
+    testImplementation(project(":c-backend"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -26,4 +30,5 @@ kotlin {
 
 tasks.test {
     useJUnitPlatform()
+    workingDir = rootProject.projectDir
 }
