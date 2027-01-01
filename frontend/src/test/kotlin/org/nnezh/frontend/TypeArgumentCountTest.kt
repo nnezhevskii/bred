@@ -2,9 +2,13 @@ package org.nnezh.frontend
 
 import arrow.core.getOrElse
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertInstanceOf
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.nnezh.bred.common.ExternalFunctionSpecs
+import org.nnezh.bred.context.ProgramContextCollector
+import org.nnezh.bred.context.ProgramTypeResolver
 import org.nnezh.frontend.DiagnosticCode.TYPE_ARGUMENT_COUNT_MISMATCH
 import org.nnezh.typedast.NodeOrigin
 import org.nnezh.typedast.ProductDefinition
@@ -18,6 +22,23 @@ class TypeArgumentCountTest {
     fun matchingArgumentsProduceADefinition() {
         val (holder, boxInt) = buildTypes("$box\ntype Holder(b: Box<Int>)").getOrElse { error("${it.errors}") }
         assertEquals(ProductType(boxInt.symbol), (holder as ProductDefinition).fields.single().type)
+    }
+
+    /** The route that builds bodies shares the check with the route that builds declarations alone. */
+    @Test
+    fun completeProgramIsChecked() {
+        fun call(arguments: String) = "fun id<T>(x: T): T { return x }\nfun f(): Unit { val a: Int = id$arguments(42) }"
+        fun field(arguments: String) = "$box\ntype Holder(b: Box$arguments)"
+        for (control in listOf(call("<Int>"), field("<Int>"))) {
+            assertInstanceOf(FrontendResult.Success::class.java, buildProgram(control), control)
+        }
+        for ((source, message, place) in listOf(
+            Triple(call("<Int, Long>"), "id expects 1 type arguments, got 2", "id<Int, Long>(42)"),
+            Triple(field(""), "Box expects 1 type arguments, got 0", "b: Box"),
+        )) {
+            val failure = assertInstanceOf(FrontendResult.Failure::class.java, buildProgram(source), source)
+            assertMismatches(source, failure, listOf(message to place))
+        }
     }
 
     @Test
@@ -255,8 +276,11 @@ class TypeArgumentCountTest {
     @Test
     fun resolutionMessagesMatchTheLegacyRoute() {
         for (source in listOf("type W<T>(x: T<Int>)", "type W(g: Ghost)", "fun f(a: Ghost): Phantom {}")) {
-            val legacy = prepareSession(source).swap().getOrElse { error("Accepted $source") }
-            assertEquals(legacy, listOf(checkTypeArguments(parseProgram(source), emptySet()).swap().getOrElse { error("$it") }.message), source)
+            val root = parseProgram(source)
+            // Runs the old phase itself, because the shared preparation now stops at the check.
+            val legacy = ProgramTypeResolver(ProgramContextCollector(ExternalFunctionSpecs.specs).collect(root)).resolve(root)
+                .swap().getOrElse { error("Accepted $source") }
+            assertEquals(legacy.message, checkTypeArguments(root, emptySet()).swap().getOrElse { error("$it") }.message, source)
         }
     }
 
@@ -277,6 +301,11 @@ class TypeArgumentCountTest {
 
     private fun assertErrors(source: String, vararg expected: Pair<String, String>, starts: List<Int>? = null) {
         val failure = buildTypes(source).swap().getOrElse { error("Accepted $source: $it") }
+        assertMismatches(source, failure, expected.toList())
+        if (starts != null) assertEquals(starts, failure.errors.map { (it.origin as NodeOrigin.Source).span.start.offset })
+    }
+
+    private fun assertMismatches(source: String, failure: FrontendResult.Failure, expected: List<Pair<String, String>>) {
         val actual = failure.errors.map { error ->
             assertEquals(TYPE_ARGUMENT_COUNT_MISMATCH, error.category)
             assertEquals(DiagnosticStage.MONOMORPHIZATION, error.stage)
@@ -284,7 +313,6 @@ class TypeArgumentCountTest {
             assertEquals(USER_FILE, span.file)
             error.message to source.substring(span.start.offset, span.end.offset)
         }
-        assertEquals(expected.toList(), actual, source)
-        if (starts != null) assertEquals(starts, failure.errors.map { (it.origin as NodeOrigin.Source).span.start.offset })
+        assertEquals(expected, actual, source)
     }
 }
