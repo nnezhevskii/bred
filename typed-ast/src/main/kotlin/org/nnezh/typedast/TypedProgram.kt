@@ -33,18 +33,21 @@ class TypedProgram(
     val externals = externals.immutableCopy()
 
     init {
-        checkDeclarationIds()
+        val variables = checkDeclarationIds()
+        ProgramReferences(this, variables).validate()
         findValueLayoutCycle(this.types)?.let { cycle ->
             throw IllegalArgumentException("Value layout cycle: ${cycle.joinToString(" -> ") { it.name }}")
         }
     }
 }
 
-private fun TypedProgram.checkDeclarationIds() {
+private fun TypedProgram.checkDeclarationIds(): List<VariableSymbol> {
     // SymbolId equality includes the category. Only declaration sites enter this set.
     val seen = mutableSetOf<SymbolId>()
+    val variables = mutableListOf<VariableSymbol>()
     fun declare(symbol: Symbol<*>) {
         require(seen.add(symbol.id)) { "Duplicate declaration: ${symbol.id}" }
+        if (symbol is VariableSymbol) variables.add(symbol)
     }
 
     for (definition in types) {
@@ -59,19 +62,24 @@ private fun TypedProgram.checkDeclarationIds() {
     }
     for (global in globals) {
         require(global.symbol.kind == VariableKind.GLOBAL) { "Expected a global declaration" }
-        global.visitDeclarations(::declare)
+        global.walk(declare = ::declare)
     }
     for (function in functions) {
         declare(function.symbol)
         function.parameters.forEach(::declare)
-        function.body.visitDeclarations(::declare)
+        function.body.walk(declare = ::declare)
     }
     externals.forEach { declare(it.symbol) }
+    return variables
 }
 
 // Include unreachable operands and branches. A shared subtree counts once per occurrence.
-private fun TypedExpression.visitDeclarations(declare: (VariableSymbol) -> Unit) {
-    fun visit(child: TypedExpression) = child.visitDeclarations(declare)
+internal fun TypedExpression.walk(
+    declare: (VariableSymbol) -> Unit = {},
+    inspect: (TypedExpression) -> Unit = {}
+) {
+    inspect(this)
+    fun visit(child: TypedExpression) = child.walk(declare, inspect)
     when (this) {
         is DeclarationExpression -> {
             declare(symbol)

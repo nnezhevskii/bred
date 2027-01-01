@@ -65,7 +65,7 @@ internal fun SumDefinition.requireVariant(variant: VariantSymbol): VariantSymbol
 private fun ValueType.constructionType(initializers: List<FieldInitializer>): ExpressionType =
     if (initializers.any { it.value.type == NeverType }) NeverType else this
 
-private fun checkInitializers(fields: List<FieldSymbol>, owner: FieldOwner, initializers: List<FieldInitializer>) {
+internal fun checkInitializers(fields: List<FieldSymbol>, owner: FieldOwner, initializers: List<FieldInitializer>) {
     require(fields.size == initializers.size) { "Expected ${fields.size} initializers, got ${initializers.size}" }
     val seen = mutableSetOf<FieldId>()
     fields.forEachIndexed { index, field ->
@@ -76,7 +76,7 @@ private fun checkInitializers(fields: List<FieldSymbol>, owner: FieldOwner, init
 }
 
 // Symbol equality checks only category and ID. Check declaration data at each nested reference too.
-private fun TypeSymbol.matches(other: TypeSymbol) =
+internal fun TypeSymbol.matches(other: TypeSymbol) =
     id == other.id && name == other.name && origin == other.origin
 
 private fun FieldOwner.matches(other: FieldOwner) = when (this) {
