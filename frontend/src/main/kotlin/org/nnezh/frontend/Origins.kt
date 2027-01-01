@@ -26,6 +26,17 @@ internal fun NodeLocation.writtenType(): NodeOrigin =
 /** For a declaration without a token of its own, caused by this construct. */
 internal fun NodeLocation.generated(): NodeOrigin = NodeOrigin.Synthetic(span(range))
 
+internal fun NodeLocation.returnedUnit(): NodeOrigin {
+    val value = span(checkNotNull(unitValue))
+    return if (value.start == value.end) NodeOrigin.Synthetic(value) else NodeOrigin.Source(value)
+}
+
+internal fun NodeLocation.beforeClosingBrace(): NodeOrigin {
+    val end = range.end
+    val brace = Position(end.line, end.column - 1, end.offset - 1)
+    return NodeOrigin.Synthetic(SourceSpan(checkNotNull(file), brace, brace))
+}
+
 private fun NodeLocation.span(range: SourceRange) =
     SourceSpan(checkNotNull(file) { "No file recorded at $range" }, range.start.toPosition(), range.end.toPosition())
 
