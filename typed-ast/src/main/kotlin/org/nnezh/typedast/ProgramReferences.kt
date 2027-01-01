@@ -3,6 +3,7 @@ package org.nnezh.typedast
 /** Built only after all declaration IDs have been checked for uniqueness. */
 internal class ProgramReferences(private val program: TypedProgram, declarations: List<VariableSymbol>) {
     private val variables = declarations.associateBy { it.id }
+    private val visible = mutableSetOf<VariableId>()
     private val functions = (program.functions.map { it.symbol } + program.externals.map { it.symbol })
         .associateBy { it.id }
     private val types = program.types.associateBy { it.symbol.id }
@@ -35,8 +36,17 @@ internal class ProgramReferences(private val program: TypedProgram, declarations
             function.parameterTypes.forEach(::checkType)
             checkType(function.returnType)
         }
-        program.globals.forEach { it.walk(inspect = ::checkExpression) }
-        program.functions.forEach { it.body.walk(inspect = ::checkExpression) }
+        // IDs are unique across scopes, so leaving a scope cannot hide an outer symbol.
+        fun bind(symbol: VariableSymbol) { visible.add(symbol.id) }
+        fun leave(symbol: VariableSymbol) { visible.remove(symbol.id) }
+        for (global in program.globals) {
+            global.walk(::bind, ::checkExpression, ::leave, VariableKind.GLOBAL)
+        }
+        for (function in program.functions) {
+            function.parameters.forEach(::bind)
+            function.body.walk(::bind, ::checkExpression, ::leave)
+            function.parameters.forEach(::leave)
+        }
     }
 
     private inline fun <reified T : TypeDefinition> definition(symbol: TypeSymbol): T {
@@ -60,6 +70,7 @@ internal class ProgramReferences(private val program: TypedProgram, declarations
         require(declared != null && declared.name == symbol.name && declared.origin == symbol.origin &&
             declared.kind == symbol.kind && declared.isReassignable == symbol.isReassignable &&
             declared.type.matches(symbol.type)) { "Unknown or inconsistent variable ${symbol.name}" }
+        require(symbol.id in visible) { "Variable ${symbol.name} is out of scope" }
     }
 
     private fun checkFunction(symbol: FunctionSymbol) {

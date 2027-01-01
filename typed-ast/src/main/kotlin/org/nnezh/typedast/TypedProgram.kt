@@ -61,8 +61,7 @@ private fun TypedProgram.checkDeclarationIds(): List<VariableSymbol> {
         }
     }
     for (global in globals) {
-        require(global.symbol.kind == VariableKind.GLOBAL) { "Expected a global declaration" }
-        global.walk(declare = ::declare)
+        global.walk(declare = ::declare, declarationKind = VariableKind.GLOBAL)
     }
     for (function in functions) {
         declare(function.symbol)
@@ -76,30 +75,40 @@ private fun TypedProgram.checkDeclarationIds(): List<VariableSymbol> {
 // Include unreachable operands and branches. A shared subtree counts once per occurrence.
 internal fun TypedExpression.walk(
     declare: (VariableSymbol) -> Unit = {},
-    inspect: (TypedExpression) -> Unit = {}
+    inspect: (TypedExpression) -> Unit = {},
+    leave: (VariableSymbol) -> Unit = {},
+    declarationKind: VariableKind? = null
 ) {
+    if (this is VariableDeclaration) {
+        require(symbol.kind == declarationKind) { "Invalid declaration position for ${symbol.name}" }
+    }
     inspect(this)
-    fun visit(child: TypedExpression) = child.walk(declare, inspect)
+    fun visit(child: TypedExpression) = child.walk(declare, inspect, leave)
     when (this) {
         is DeclarationExpression -> {
-            declare(symbol)
             visit(initializer)
+            declare(symbol)
         }
         is StaticArrayDeclaration -> {
-            declare(symbol)
             if (initializer is Explicit) initializer.elements.forEach(::visit)
+            declare(symbol)
         }
-        is BlockExpression -> expressions.forEach(::visit)
+        is BlockExpression -> {
+            expressions.forEach { it.walk(declare, inspect, leave, VariableKind.LOCAL) }
+            expressions.forEach { if (it is VariableDeclaration) leave(it.symbol) }
+        }
         is LoopExpression -> visit(body)
         is MatchExpression -> {
             visit(subject)
             for (branch in branches) {
-                when (val pattern = branch.pattern) {
+                val pattern = branch.pattern
+                when (pattern) {
                     is ValuePattern -> visit(pattern.value)
                     is VariantPattern -> pattern.bindings.forEach { declare(it.variable) }
                     is ElsePattern -> Unit
                 }
                 visit(branch.body)
+                if (pattern is VariantPattern) pattern.bindings.forEach { leave(it.variable) }
             }
         }
         is ReturnExpression -> visit(value)
