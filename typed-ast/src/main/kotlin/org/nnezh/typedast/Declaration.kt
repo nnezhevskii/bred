@@ -1,7 +1,10 @@
 package org.nnezh.typedast
 
-class DeclarationExpression(val symbol: VariableSymbol, val initializer: TypedExpression, origin: NodeOrigin) :
-    TypedExpression(declarationType(symbol, symbol.type, sequenceOf(initializer.type)), origin)
+sealed class VariableDeclaration(val symbol: VariableSymbol, type: ExpressionType, origin: NodeOrigin) :
+    TypedExpression(type, origin)
+
+class DeclarationExpression(symbol: VariableSymbol, val initializer: TypedExpression, origin: NodeOrigin) :
+    VariableDeclaration(symbol, declarationType(symbol, symbol.type, sequenceOf(initializer.type)), origin)
 
 sealed class ArrayInitializer(val origin: NodeOrigin) {
     init {
@@ -16,11 +19,11 @@ class Explicit(elements: List<TypedExpression>, origin: NodeOrigin) : ArrayIniti
 class Uninitialized(origin: NodeOrigin) : ArrayInitializer(origin)
 
 class StaticArrayDeclaration(
-    val symbol: VariableSymbol,
+    symbol: VariableSymbol,
     val size: Int,
     val initializer: ArrayInitializer,
     origin: NodeOrigin
-) : TypedExpression(staticArrayType(symbol, size, initializer), origin)
+) : VariableDeclaration(symbol, staticArrayType(symbol, size, initializer), origin)
 
 private fun staticArrayType(symbol: VariableSymbol, size: Int, initializer: ArrayInitializer): ExpressionType {
     require(symbol.type is ArrayType) { "Expected array type for ${symbol.name}" }

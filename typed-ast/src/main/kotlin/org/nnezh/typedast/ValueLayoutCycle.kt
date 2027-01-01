@@ -4,7 +4,7 @@ package org.nnezh.typedast
  * The input is the complete set of concrete definitions with unique symbols.
  */
 fun findValueLayoutCycle(definitions: List<TypeDefinition>): List<TypeSymbol>? {
-    val bySymbol = definitions.associateBy { it.symbol }
+    val byId = definitions.associateBy { it.symbol.id }
     val complete = mutableSetOf<TypeSymbol>()
     // Insertion order is the current DFS path. Each iterator resumes after its child.
     val active = linkedMapOf<TypeSymbol, Iterator<TypeSymbol>>()
@@ -25,7 +25,7 @@ fun findValueLayoutCycle(definitions: List<TypeDefinition>): List<TypeSymbol>? {
                 return (cycle + cycle.first()).immutableCopy()
             }
             if (next !in complete) {
-                val child = bySymbol.getValue(next)
+                val child = requireNotNull(byId[next.id]) { "Missing definition for ${next.name}" }
                 active[child.symbol] = child.directDependencies().iterator()
             }
         }
