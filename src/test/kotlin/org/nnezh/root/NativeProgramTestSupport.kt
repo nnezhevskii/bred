@@ -17,6 +17,14 @@ abstract class NativeProgramTestSupport {
     lateinit var dir: Path
 
     protected fun assertOutput(program: String, expected: List<String>, expectedExit: Int = 0, input: String = "") {
+        val output = dir.resolve("output.txt")
+        val exit = runProgram(program, output, input)
+        val lines = Files.readAllLines(output)
+        assertEquals(expectedExit, exit, lines.joinToString("\n"))
+        assertEquals(expected, lines)
+    }
+
+    protected fun runProgram(program: String, stdout: Path, input: String = "", stderr: Path? = null): Int {
         val vcvars = System.getenv("VCVARS64_PATH") ?: DEFAULT_VCVARS64_PATH
         assumeTrue(Files.isRegularFile(Path.of(vcvars)), "Native execution requires MSVC")
         val source = dir.resolve("program.bred")
@@ -29,14 +37,13 @@ abstract class NativeProgramTestSupport {
         val build = CExecutableBuilder(vcvarsPath = vcvars).buildResult(cLines, exe)
         assertTrue(build.isSuccess, build.messages.joinToString("\n"))
 
-        val output = dir.resolve("output.txt")
-        val process = ProcessBuilder(exe.toString()).redirectErrorStream(true).redirectOutput(output.toFile()).start()
+        val builder = ProcessBuilder(exe.toString()).redirectOutput(stdout.toFile())
+        if (stderr == null) builder.redirectErrorStream(true) else builder.redirectError(stderr.toFile())
+        val process = builder.start()
         try {
             process.outputStream.bufferedWriter().use { it.write(input) }
             assertTrue(process.waitFor(10, TimeUnit.SECONDS), "Program timed out")
-            val lines = Files.readAllLines(output)
-            assertEquals(expectedExit, process.exitValue(), lines.joinToString("\n"))
-            assertEquals(expected, lines)
+            return process.exitValue()
         } finally {
             if (process.isAlive) process.destroyForcibly().waitFor()
         }

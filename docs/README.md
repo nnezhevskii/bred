@@ -81,6 +81,8 @@
 [аудит](../.agents/skills/bred-audit/SKILL.md)
 
 [Спецификация Typed AST](Bred-Typed-AST-v2.md) ·
+[Индекс карточек миграции](../cards/README.md) ·
+[Исходные измерения](typed-ast/baseline.md) ·
 [Корректировки после B027](typed-ast/after-B027.md)
 
 Старые аудиты и планы Phoenix можно найти через

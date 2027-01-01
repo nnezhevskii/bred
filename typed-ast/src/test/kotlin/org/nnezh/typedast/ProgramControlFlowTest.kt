@@ -32,6 +32,22 @@ class ProgramControlFlowTest {
     }
 
     @Test
+    fun checksReturnInValuePatternAndItsUnreachableBodySeparately() {
+        val valid = ret(IntLiteral(1, source))
+        fun selection(pattern: TypedExpression, body: TypedExpression) = MatchExpression(zero, NonEmpty(listOf(
+            MatchBranch(ValuePattern(pattern, source), body, source),
+            MatchBranch(ElsePattern(source), zero, source)
+        )), source)
+
+        publish(selection(valid, zero))
+        for (match in listOf(selection(wrong, zero), selection(valid, wrong))) {
+            assertEquals(NeverType, match.type)
+            val error = assertThrows<IllegalArgumentException> { publish(match) }
+            assertEquals("Wrong return type in f: expected $IntType, got $StringType", error.message)
+        }
+    }
+
+    @Test
     fun checksDeadMatchBranchAndStrictOperands() {
         fun match(dead: TypedExpression) = MatchExpression(ret(zero), NonEmpty(listOf(
             MatchBranch(ElsePattern(source), dead, source)

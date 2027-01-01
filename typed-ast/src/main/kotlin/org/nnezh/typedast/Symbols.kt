@@ -29,7 +29,11 @@ sealed class Symbol<I : SymbolId>(val id: I) {
     final override fun hashCode(): Int = 31 * id.javaClass.hashCode() + id.hashCode()
 }
 
-class TypeSymbol(id: TypeId, val name: String, val origin: NodeOrigin) : Symbol<TypeId>(id)
+class TypeSymbol(id: TypeId, val name: String, val origin: NodeOrigin) : Symbol<TypeId>(id) {
+    init {
+        require(origin !is NodeOrigin.External) { "A type symbol cannot have an external origin" }
+    }
+}
 
 class FunctionSymbol(
     id: FunctionId,

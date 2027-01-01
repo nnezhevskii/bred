@@ -8,7 +8,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ExpressionTypeTest {
-    private fun symbol(id: Int, name: String) = TypeSymbol(TypeId(id), name, NodeOrigin.External("test"))
+    private val origin = NodeOrigin.Source(SourceSpan("type.bred", Position(1, 1, 0), Position(1, 2, 1)))
+    private fun symbol(id: Int, name: String) = TypeSymbol(TypeId(id), name, origin)
 
     @Test
     fun inferCommonTypeIgnoresNeverInEitherOrder() {

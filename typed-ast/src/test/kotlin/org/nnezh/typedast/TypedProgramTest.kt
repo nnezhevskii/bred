@@ -16,6 +16,26 @@ class TypedProgramTest {
     private val some = VariantSymbol(VariantId(1), "Some", listOf(payload), source)
     private val sum = SumDefinition(maybe, NonEmpty(listOf(some)), source)
 
+    @Test
+    fun typeDeclarationsRejectExternalOriginsLocally() {
+        val external = NodeOrigin.External("runtime")
+        val product = product(IntType)
+        val types = listOf(product, sum)
+        assertEquals(types, program(types = types).types)
+
+        assertThrows<IllegalArgumentException> { TypeSymbol(node.id, node.name, external) }
+        assertThrows<IllegalArgumentException> {
+            ProductDefinition(node, product.fields, product.mutable, external)
+        }
+        assertThrows<IllegalArgumentException> { SumDefinition(maybe, sum.variants, external) }
+        assertThrows<IllegalArgumentException> { VariantSymbol(some.id, some.name, some.fields, external) }
+        for (field in listOf(product.fields.single(), payload)) {
+            assertThrows<IllegalArgumentException> {
+                FieldSymbol(field.id, field.name, field.type, field.owner, external)
+            }
+        }
+    }
+
     private fun product(type: ValueType, id: Int = 2) = ProductDefinition(node, listOf(
         FieldSymbol(FieldId(id), "next", type, FieldOwner.Product(node), source)
     ), false, source)

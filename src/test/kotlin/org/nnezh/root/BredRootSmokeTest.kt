@@ -4,6 +4,9 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.nnezh.BredToCCompilerFactory
 import org.nnezh.StandardLibraryProvider
+import org.nnezh.bred.common.ExternalFunctionSpecs.ExternalFunctionSpec
+import org.nnezh.bred.common.TypeNames
+import org.nnezh.bred.common.TypeRef
 import kotlin.io.path.writeText
 
 class BredRootSmokeTest : NativeProgramTestSupport() {
@@ -48,6 +51,27 @@ class BredRootSmokeTest : NativeProgramTestSupport() {
         library.writeText("fun answer(): Int { return 42 }")
         val c = compile("fun main(): Int { return answer() }", StandardLibraryProvider(stdlibPath = library))
         assertCalledFromMain(c, Regex("""int (bred_fn_\d+)\(\w*\) \{"""))
+    }
+
+    @Test
+    fun customExternalProfileControlsSensorCall() {
+        val source = "fun main(): Int { return sensor(7) }"
+        val standard = StandardLibraryProvider()
+        val int = TypeRef(TypeNames.INT)
+        val sensor = ExternalFunctionSpec("sensor", listOf(int), int)
+        val custom = standard.copy(externFunctions = standard.externFunctions + sensor)
+        val main = compile(source, custom).dropWhile { it != "int main(int size, char** arg) {" }
+            .takeWhile { it != "}" }
+        val body = main.joinToString("\n")
+        val call = Regex("""(?m)^\s*(?:(\w+) = 7;\s+)?(\w+) = sensor\((?:\1|7)\);\s+return \2;""")
+        assertTrue(call.containsMatchIn(body), body)
+
+        compilerResult(source, standard).fold(
+            ifLeft = { errors ->
+                assertTrue(errors.any { "FUNCTION_NOT_FOUND" in it && "function 'sensor'" in it }, errors.toString())
+            },
+            ifRight = { error("Expected an unknown sensor function, got C code: $it") },
+        )
     }
 
     @Test

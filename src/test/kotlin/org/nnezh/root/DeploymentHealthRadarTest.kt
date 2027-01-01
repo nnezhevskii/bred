@@ -3,6 +3,7 @@ package org.nnezh.root
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.nnezh.BredToCCompilerFactory
 import java.nio.file.Path
 import kotlin.io.path.readText
@@ -73,28 +74,54 @@ class DeploymentHealthRadarTest : NativeProgramTestSupport() {
         return arm
     }
 
+    // Hand-derived from the fixed main inputs at 8c903bb, no stdin. Subtract 18 per error,
+    // staleMinutes / 5 and cumulative latency penalties (15, 35), then clamp to [0,100].
+    // Search: 100-18-3-15=64. Billing: 100-54-7-50<0. Legacy's 10 errors override
+    // its zero score and select Offline, which takes precedence over Critical in chooseAlert.
+    // Notify ends with println("reason: " + message). runtime.c adds LF to every println.
+    private val report = listOf(
+        "=== Deployment Health Radar ===",
+        "edge-api | status=HEALTHY | score=100 | latency=120ms | errors=0",
+        "search-index | status=DEGRADED(64) | score=64 | latency=460ms | errors=1",
+        "billing-core | status=CRITICAL(0) | score=0 | latency=930ms | errors=3",
+        "legacy-sync | status=OFFLINE | score=0 | latency=1000ms | errors=10",
+        "--- audit ---",
+        "fleet total=4",
+        "healthy=1 degraded=1",
+        "critical=1 offline=1",
+        "best score=100 worst score=0",
+        "boxed best score=100",
+        "checkpoint captured for best score=100",
+        "decision: hold deploy and page the owner",
+        "alert level=3",
+        "reason: offline service blocks deploy",
+    ).joinToString("\n", postfix = "\n")
+
+    private fun assertReport(stdout: String, stderr: String, exitCode: Int) {
+        assertEquals(0, exitCode, stderr)
+        assertEquals("", stderr, "Unexpected radar stderr")
+        assertEquals(report, stdout.replace("\r\n", "\n"))
+    }
+
+    @Test
+    fun reportRequiresStdoutAndExactlyOneFinalNewline() {
+        assertReport(report, "", 0)
+        assertReport(report.replace("\n", "\r\n"), "", 0)
+        assertThrows<AssertionError> { assertReport("", report, 0) }
+        assertThrows<AssertionError> { assertReport(report, "warning", 0) }
+        assertThrows<AssertionError> { assertReport(report.dropLast(1), "", 0) }
+        assertThrows<AssertionError> { assertReport(report + "\n", "", 0) }
+        assertThrows<AssertionError> { assertReport(report.replaceFirst("\n", "\n\n"), "", 0) }
+        assertThrows<AssertionError> { assertReport(report.replaceFirst("\n", "\r"), "", 0) }
+        assertThrows<AssertionError> { assertReport(report + "extra", "", 0) }
+        assertThrows<AssertionError> { assertReport(report, "", 1) }
+    }
+
     @Test
     fun radarPrintsFullReport() {
-        // Hand-derived from the fixed main inputs at 8c903bb, no stdin. Subtract 18 per error,
-        // staleMinutes / 5 and cumulative latency penalties (15, 35), then clamp to [0,100].
-        // Search: 100-18-3-15=64. Billing: 100-54-7-50<0. Legacy's 10 errors override
-        // its zero score and select Offline, which takes precedence over Critical in chooseAlert.
-        assertOutput(source.readText(), """
-            === Deployment Health Radar ===
-            edge-api | status=HEALTHY | score=100 | latency=120ms | errors=0
-            search-index | status=DEGRADED(64) | score=64 | latency=460ms | errors=1
-            billing-core | status=CRITICAL(0) | score=0 | latency=930ms | errors=3
-            legacy-sync | status=OFFLINE | score=0 | latency=1000ms | errors=10
-            --- audit ---
-            fleet total=4
-            healthy=1 degraded=1
-            critical=1 offline=1
-            best score=100 worst score=0
-            boxed best score=100
-            checkpoint captured for best score=100
-            decision: hold deploy and page the owner
-            alert level=3
-            reason: offline service blocks deploy
-        """.trimIndent().lines())
+        val output = dir.resolve("stdout.txt")
+        val errors = dir.resolve("stderr.txt")
+        val exit = runProgram(source.readText(), output, stderr = errors)
+        assertReport(output.readText(), errors.readText(), exit)
     }
 }

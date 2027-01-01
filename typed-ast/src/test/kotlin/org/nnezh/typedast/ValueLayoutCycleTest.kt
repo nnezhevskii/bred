@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 
 class ValueLayoutCycleTest {
     private val ids = SymbolIds()
-    private val origin = NodeOrigin.External("test")
+    private val origin = NodeOrigin.Source(SourceSpan("type.bred", Position(1, 1, 0), Position(1, 2, 1)))
     private fun type(name: String) = TypeSymbol(ids.nextTypeId(), name, origin)
 
     private fun product(symbol: TypeSymbol, vararg types: ValueType): ProductDefinition {

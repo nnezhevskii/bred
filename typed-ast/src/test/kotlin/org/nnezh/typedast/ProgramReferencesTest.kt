@@ -1,6 +1,8 @@
 package org.nnezh.typedast
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
@@ -125,6 +127,97 @@ class ProgramReferencesTest {
         }
         val wrongKind = VariableSymbol(root.id, "p", SumType(a), false, root.kind, source)
         assertThrows<IllegalArgumentException> { program(zero, listOf(empty), listOf(wrongKind)) }
+    }
+
+    @Test
+    fun writableTargetCannotOverrideAValWithTheSameId() {
+        fun local(writable: Boolean) =
+            VariableSymbol(VariableId(1), "x", IntType, writable, VariableKind.LOCAL, source)
+        val target = VariableTarget(local(true), source)
+        val write = AssignmentExpression(target, zero, source)
+        assertSame(UnitType, write.type)
+        fun body(writable: Boolean) = BlockExpression(listOf(
+            DeclarationExpression(local(writable), zero, source), write
+        ), source)
+
+        program(body(true))
+        val invalid = body(false)
+        val error = assertThrows<IllegalArgumentException> { program(invalid) }
+        assertEquals("Unknown or inconsistent variable x", error.message)
+    }
+
+    @Test
+    fun unitArraysAndUnusedVariantFieldSurvivePublication() {
+        val id = VariantId(1)
+        val field = FieldSymbol(FieldId(1), "u", UnitType, FieldOwner.Variant(id), source)
+        val variant = VariantSymbol(id, "Unused", listOf(field), source)
+        val sum = SumDefinition(a, NonEmpty(listOf(variant)), source)
+        fun array(size: Int, initializer: ArrayInitializer): StaticArrayDeclaration {
+            val symbol = VariableSymbol(VariableId(size + 1), "a$size", ArrayType(UnitType), false,
+                VariableKind.LOCAL, source)
+            return StaticArrayDeclaration(symbol, size, initializer, source)
+        }
+        val arrays = listOf(array(0, Explicit(emptyList(), source)), array(5, Uninitialized(source)))
+        val published = program(BlockExpression(arrays, source), listOf(sum))
+        val body = published.functions.single().body as BlockExpression
+        val declarations = (body.expressions.first() as BlockExpression).expressions
+        assertEquals(arrays, declarations)
+        assertEquals(listOf(0, 5), declarations.map { (it as StaticArrayDeclaration).size })
+        val unused = (published.types.single() as SumDefinition).variants.single()
+        assertSame(UnitType, unused.fields.single().type)
+    }
+
+    @Test
+    fun nominalIntAndNeverRemainConcreteParameterTypes() {
+        val definitions = listOf("Int", "Never").mapIndexed { index, name ->
+            ProductDefinition(TypeSymbol(TypeId(index + 1), name, source), emptyList(), false, source)
+        }
+        val parameters = definitions.mapIndexed { index, definition ->
+            VariableSymbol(VariableId(index + 1), "p$index", ProductType(definition.symbol), false,
+                VariableKind.PARAMETER, source)
+        }
+        val published = program(zero, definitions, parameters)
+        val function = published.functions.single().symbol
+        assertSame(IntType, function.returnType)
+        assertEquals(2, published.types.size)
+        for ((index, definition) in published.types.withIndex()) {
+            assertSame(definition.symbol, (function.parameterTypes[index] as ProductType).symbol)
+        }
+    }
+
+    @Test
+    fun nanValuePatternRetainsBothBranches() {
+        val pattern = DoubleLiteral(Double.NaN, source)
+        val selection = MatchExpression(DoubleLiteral(Double.NaN, source), NonEmpty(listOf(
+            MatchBranch(ValuePattern(pattern, source), IntLiteral(1, source), source),
+            MatchBranch(ElsePattern(source), zero, source)
+        )), source)
+        program(selection)
+        assertSame(IntType, selection.type)
+        assertTrue((selection.subject as DoubleLiteral).value.isNaN())
+        assertSame(pattern, (selection.branches.first().pattern as ValuePattern).value)
+        assertTrue(selection.branches.last().pattern is ElsePattern)
+    }
+
+    @Test
+    fun discardedProductKeepsBothExternalCallsInFieldOrder() {
+        val provider = NodeOrigin.External("runtime")
+        val externals = listOf("first", "second").mapIndexed { index, name ->
+            ExternalFunction(FunctionSymbol(FunctionId(index + 2), name, emptyList(), IntType, provider), provider)
+        }
+        val calls = externals.map { CallExpression(it.symbol, emptyList(), source) }
+        val fields = calls.indices.map { FieldSymbol(FieldId(it + 1), "x$it", IntType, FieldOwner.Product(a), source) }
+        val product = ProductDefinition(a, fields, false, source)
+        val values = fields.zip(calls) { field, call -> FieldInitializer(field, call, source) }
+        val constructor = ProductConstruction(product, values, source)
+        val published = program(constructor, listOf(product), externals = externals)
+        val body = published.functions.single().body as BlockExpression
+        val discarded = body.expressions.first() as DiscardExpression
+        assertSame(constructor, discarded.value)
+        assertEquals(calls, constructor.initializers.map { it.value })
+        val visited = mutableListOf<TypedExpression>()
+        body.walk(inspect = visited::add)
+        assertEquals(calls, visited.filterIsInstance<CallExpression>())
     }
 
     @Test

@@ -12,13 +12,21 @@ class ProductDefinition(
     override val origin: NodeOrigin
 ) : TypeDefinition {
     val fields = fields.immutableCopy()
+
+    init {
+        require(origin !is NodeOrigin.External) { "A product cannot have an external origin" }
+    }
 }
 
 class SumDefinition(
     override val symbol: TypeSymbol,
     val variants: NonEmpty<VariantSymbol>,
     override val origin: NodeOrigin
-) : TypeDefinition
+) : TypeDefinition {
+    init {
+        require(origin !is NodeOrigin.External) { "A sum cannot have an external origin" }
+    }
+}
 
 sealed interface FieldOwner {
     data class Product(val type: TypeSymbol) : FieldOwner
@@ -31,7 +39,11 @@ class FieldSymbol(
     val type: ValueType,
     val owner: FieldOwner,
     val origin: NodeOrigin
-) : Symbol<FieldId>(id)
+) : Symbol<FieldId>(id) {
+    init {
+        require(origin !is NodeOrigin.External) { "A field cannot have an external origin" }
+    }
+}
 
 class VariantSymbol(
     id: VariantId,
@@ -40,4 +52,8 @@ class VariantSymbol(
     val origin: NodeOrigin
 ) : Symbol<VariantId>(id) {
     val fields = fields.immutableCopy()
+
+    init {
+        require(origin !is NodeOrigin.External) { "A variant cannot have an external origin" }
+    }
 }

@@ -10,7 +10,7 @@ import org.junit.jupiter.api.assertThrows
 
 class TypeDefinitionTest {
     private val ids = SymbolIds()
-    private val origin = NodeOrigin.External("test")
+    private val origin = NodeOrigin.Source(SourceSpan("type.bred", Position(1, 1, 0), Position(1, 2, 1)))
 
     private fun type(name: String) = TypeSymbol(ids.nextTypeId(), name, origin)
 
@@ -83,7 +83,7 @@ class TypeDefinitionTest {
         val id = ids.nextVariantId()
         val field = FieldSymbol(ids.nextFieldId(), "value", IntType, FieldOwner.Variant(id), origin)
         val variant = VariantSymbol(id, "Some", listOf(field), origin)
-        val changed = NodeOrigin.External("other")
+        val changed = NodeOrigin.Source(origin.span.copy(file = "other.bred"))
         val sameField = FieldSymbol(field.id, field.name, field.type, field.owner, changed)
         val sameVariant = VariantSymbol(id, variant.name, variant.fields, changed)
 
