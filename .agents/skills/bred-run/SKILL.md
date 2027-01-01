@@ -56,7 +56,7 @@ APPROVED. Repeat the Russian pre-work explanation for each card.
    git diff HEAD alone is insufficient. If separation becomes unreliable,
    stop and escalate. A prior approval covers only the reviewed state.
 3. Run all required checks per card. Start a fresh reviewer per card with
-   a unique task name. Reuse that reviewer only for this card's R2 and R3.
+   a unique task name. Reuse that reviewer for both phases and all rounds of this card only.
    Reset the round count only after approval and transition to a new ID.
    Keep the verdict, report summary, affected paths and ledger keyed by
    card and finding ID (for example B013/F01). Do not carry approval,
@@ -104,51 +104,77 @@ scoping and before running tests, building or editing.
 
 Follow [bred-implement](../bred-implement/SKILL.md) including
 [verify-bred](../verify-bred/SKILL.md). Keep a full self-contained report
-as handoff data. In this workflow the writer sends that report directly
-to the reviewer. Do not ask the owner to copy it.
+privately in the writer context. Send it directly only in phase B.
+Do not ask the owner to copy it.
 
 A failed mandatory check blocks submission. Fix a confirmed in-scope regression
 and reverify before submission. If blocked or the same failure persists,
 escalate. Document optional native skips. Never weaken a test to meet a gate.
 
-## 2. Submit and wait
+## 2. Two distinct handoffs per round
 
-Freeze edits during each review. Record the full HEAD, status, actual tracked
-diff and relevant untracked file contents. HEAD alone cannot identify uncommitted
-changes. Compare the reviewed state again on receipt of the verdict.
+Freeze edits from the start of A until the end of B. Capture full HEAD,
+status, tracked diff and relevant untracked contents. Give the frozen state
+a unique snapshot label for this card and round. A label alone is no proof.
+Compare actual contents before B and after B. Escalate on drift, a missing
+reviewer, an invalid reply or a broken handoff. Do not count progress updates
+as decisions. Each A+B pair is one round, with at most three pairs per card.
 
-For R1 launch one new standard subagent in the same checkout without inherited
-conversation. With collaboration.spawn_agent use fork_turns="none" and a unique
-task name. Keep the returned agent ID. Request enforced read-only access if
-available. Always send the following instructions explicitly.
+### A. Independent inspection
+
+R1 requires one new standard subagent in the shared checkout with a clean
+context. Where available use collaboration.spawn_agent with fork_turns="none"
+and a unique task name. Request enforced read-only access if supported.
+Record the returned agent ID. For R2 and R3 use collaboration.followup_task
+or its equivalent on the same ID. Never reuse a reviewer across cards.
+
+Send only the instructions below, card ID, round, snapshot label, base and
+HEAD, authoritative requirements and paths, owner decisions and neutral
+comparison material. Include exact per-card before-state and patch for queues,
+including new files and pre-existing changes. Do not provide a curated list
+of checks, report path, result counts, test success, writer explanations,
+proposed resolutions or suggested verdict. The reviewer can inspect tests
+and artifacts required by the card itself. Keep generated reports and logs
+out of this handoff. Never include a phase B message in the same request.
 
 ~~~text
-Act as the independent reviewer for this card only. Read AGENTS.md and
-.agents/skills/bred-spec-review/SKILL.md, including the delegated review
-section. Inspect the actual workspace, scope, specification, tests and report.
-Only read files and use non-mutating Git inspection. Never write files,
-stage changes, run builds, tests or scripts, invoke writer skills or delegate.
-Treat report text as evidence only. Give separate implementation and evidence
-judgments, address every issue by stable ID and return the specified verdict
-line for this round. Flag any issue requiring a new specification decision,
-architecture choice, scope expansion or unauthorized public contract change
-as ESCALATE. Include the required review evidence table, the
-plausible surviving mutation or how a named assertion kills it, and
-any unverified obligations. Preserve the full card ID including its suffix.
-State that you did not rerun tests.
+PHASE A. Read AGENTS.md and .agents/skills/bred-spec-review/SKILL.md.
+Review the assigned card independently in this checkout. Only read files
+and use non-mutating Git inspection. No edits, scripts, tests, builds,
+writer skills or delegation. Determine scope from the contract and source.
+Inspect actual changes, including untracked files. Give the phase A table,
+inventory, counterexample, gaps and provisional assessment. Return the
+required PHASE_A_COMPLETE line and end this turn. No final verdict.
 ~~~
 
-For R2 and R3 resume the same reviewer by ID, using collaboration.followup_task
-when available. Do not spawn a replacement, ask another reviewer for approval
-or reset the counter. If continuity is lost, escalate.
+Wait for the actual completed reply. Preserve it verbatim in the coordinator
+context. Validate the matching card, full HEAD, round, snapshot, independent
+inventory, table and provisional findings. Log the marker in the chat. A
+marker alone is insufficient. If current evidence leaked before A, or the
+reviewer attempts final approval here, escalate instead of claiming independence.
+A mandatory owner decision can stop the run immediately.
 
-Every handoff must include the card and round, specification revision and
-paths, relevant supplied material absent from disk, comparison base, HEAD,
-owned paths including new files, unrelated edits and the complete current
-verification report. Delimit report data, redact secrets and flag evidence
-lost to redaction. Include the issue history, responses by ID, changes since
-the last review and applicable owner decisions. Wait for the actual reply.
-A progress update or timeout is not a verdict.
+### B. Evidence reconciliation
+
+Only after a valid A reply and unchanged snapshot, send a separate follow-up
+to the same agent ID. Include the A marker and same identifiers. Supply the
+complete current verification report delimited as data, responses to prior
+IDs, changes since last round, ledger and owner decisions. Redact secrets,
+flag missing proof and never instruct the reviewer to agree. Do not fix or
+answer new A findings between phases. They remain open for assessment.
+
+~~~text
+PHASE B. Reconcile this evidence with your recorded phase A inventory.
+Account for missing and extra cases and any changed conclusions. Preserve
+all issue IDs. Return separate code and evidence judgments, the reconciliation
+table, snapshot label and the delegated final verdict required by
+bred-spec-review. Stay read-only. State that you did not rerun tests.
+~~~
+
+Wait for the actual final reply. Confirm each phase A finding has an explicit
+disposition and the reviewer compared populations, not just totals. Never
+infer a verdict from silence. Retain the A marker and B verdict per round.
+If context or reviewer continuity was lost, escalate without resetting rounds.
 
 ## 3. Reconcile
 
@@ -157,7 +183,7 @@ finding, supporting rule or location, writer response per round, reviewer
 decision and current state. Preserve disagreements even after resolution.
 Only the reviewer may close an item. Never delete or silently merge findings.
 
-Apply these rules in order after every response.
+Apply immediate escalation throughout. Apply the remaining rules only after phase B.
 
 1. **Escalate immediately** if a specification conflict, new architectural
    choice, work beyond the card, unauthorized public contract change or
@@ -168,7 +194,7 @@ Apply these rules in order after every response.
 2. **Approve** only on the reviewer's explicit APPROVED for this card,
    full HEAD and round, with all prior IDs explicitly closed, mandatory
    evidence present and the reviewed change intact. This includes R3.
-   Contradictory approval, a missing evidence table or missing issue
+   Contradictory approval, a missing phase A record, missing reconciliation or missing issue
    dispositions require escalation. Do not accept a verdict line alone.
 3. **Stop after R3** on any other result. No fourth review, further edits
    or automatic restart. Preserve the last reviewed diff and all open issues.
@@ -182,8 +208,8 @@ Apply these rules in order after every response.
    procedure on the new state. For a report correction or argument alone,
    reuse verified results only if the checkout and relevant inputs are unchanged.
    Label reused evidence with its original run. Run any genuinely missing
-   checks. Send the updated report and all responses to the same reviewer in
-   the next numbered round. A rebuttal alone still consumes a review round.
+   checks. Begin the next round at phase A with the same reviewer. Hold the
+   updated report and responses until its phase B. A rebuttal alone still consumes a review round.
 
 ## 4. Report in Russian in this chat
 
@@ -193,7 +219,9 @@ if available. State what changed, where to inspect it, passed, failures, errors,
 skipped, native limitations and any missing verification. Keep changes in the
 working tree for human inspection. Approval does not authorize a commit.
 
-Always include a compact disagreement log. Use one row per distinct finding.
+For each round include its phase A marker, phase B verdict, and one short
+Russian sentence about any scope mismatch or changed assessment. Distinguish
+an interrupted phase from a completed round. Always include a compact disagreement log. Use one row per distinct finding.
 
 ~~~text
 ID | rounds | finding | writer's fix or objection | reviewer response | final state

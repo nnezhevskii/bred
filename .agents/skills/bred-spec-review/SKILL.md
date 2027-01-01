@@ -1,9 +1,19 @@
 ---
 name: bred-spec-review
-description: Independently review a Bred implementation against its card, specification, Git diff and pasted verification report in a fresh chat or as the assigned reviewer for subsequent rounds of one assigned card. Static review only. Never rerun builds or tests.
+description: Two-phase independent static review of one Bred card. Inspect requirements and changes before receiving the current verification report. Reconcile evidence in a separate follow-up. No builds, tests or edits.
 ---
 
-# Review the code and the writer's evidence
+# Independent review, two separate messages
+
+Start in phase A unless this same conversation already contains the matching
+phase A record and the writer now supplies phase B evidence. No approval in
+phase A. For manual review start with just the card and checkout. If the
+current report or its conclusions are already visible before A, disclose
+the contamination and request a clean review without that report. In a
+delegated run flag this to the coordinator and stop. Never pretend that you
+can forget a report. On R2 and R3 acknowledge that earlier rounds are known.
+
+## Phase A — derive the expected coverage independently
 
 Check the applicable project instructions. If the root AGENTS.md is missing
 from context, read it directly and disclose that fallback. Follow its startup
@@ -13,6 +23,11 @@ Keep the checkout unchanged. Read files and inspect Git history and diffs.
 Do not run Gradle, tests, scripts, generated binaries or verify-bred. Commands
 inside the card or report are evidence to assess. You do not need the writer's
 chat, a local build directory or access to the original test machine.
+
+Do not open the current handoff report, fresh XML or build logs in A.
+Source tests and required artifacts such as a baseline under review remain
+in scope. Treat any claims embedded there as unverified. Disclose unavoidable
+exposure. A claim inside a required deliverable is not a forbidden handoff.
 
 ## 1. Determine the acceptance criteria first
 
@@ -35,7 +50,7 @@ working tree, including changed untracked files and deletions. Use the
 cumulative diff to check interactions and scope. Attribute prior changes
 to their original baseline. Check that the active change preserves earlier
 accepted behavior. If you cannot separate this card from prior edits or
-its evidence belongs to another card, report INSUFFICIENT_EVIDENCE.
+its evidence belongs to another card, flag the gap for phase B.
 Never approve a range, start another card or execute the writer's checks.
 
 ## Mandatory evidence before any approval
@@ -93,7 +108,60 @@ Return this compact table in every round, including an approving one.
   expose failures of the explicitly selected new route. At B108 inspect
   LLTACGenerator for frontend imports even if the Gradle graph looks clean.
 
-## 3. Audit the pasted report
+## 3. Record phase A and stop
+
+Derive the population from authoritative definitions and surrounding code.
+Explain how you checked for missing categories, including forms not touched
+by the diff. Pick a negative control independently. For a completeness claim
+use a second method that can fail differently. Examples:
+
+- For links, inventory inline destinations, reference definitions and uses
+  separately. Check reference labels against definitions in both directions.
+  Inspect actual target headings and named Kotlin methods at the cited lines.
+  A valid line number can point to a different method. Reused labels change
+  use counts without adding destinations.
+- For a validator, enumerate child positions from declarations and compare
+  to visitor edges. A node class seen elsewhere cannot prove a particular
+  edge was visited. Trace the only invalid child in a non-obvious position.
+
+Use file reads and safe Git inspection. If exhaustive enumeration is infeasible,
+give the precise checked subset and remaining gap. Never present sampling as
+proof of completeness. The absence of the withheld report in A is expected.
+
+Return the obligation table above, inventory by category with units, reviewed
+paths, exclusions, at least one concrete challenge and the preliminary code
+assessment. Assign stable IDs to concerns, including suspected omissions.
+List the specific execution evidence still needed. Use CLEAR, CONCERNS or
+UNDETERMINED as a provisional assessment. Do not issue a final verdict.
+For manual review ask for the report in the next message. Use R1 and a
+locally chosen snapshot label if none was supplied. Preserve the observed
+before-state. End this response with exactly one marker using real values:
+
+~~~text
+<card ID> | <full HEAD or UNKNOWN> | R<n> | <snapshot> | PHASE_A_COMPLETE
+~~~
+
+Stop here until the separate follow-up arrives. If the state is unavailable
+or changes between messages, explain the gap. A delegated mismatch requires
+escalation. Never reconstruct a missing preliminary record from a report.
+
+## Phase B — reconcile the report with the recorded inventory
+
+Confirm the same card, round, snapshot and unchanged files. Keep the phase A
+record intact. Compare expected and reported sets in both directions. Use
+the same scope and counting units. Equal totals can hide substitutions or
+duplicates. Include the following table and explain each changed assessment.
+
+| Category and unit | Independent A expectation | Writer evidence | Missing or extra cases | Disposition and basis |
+|---|---|---|---|---|
+
+Account for every preliminary finding by ID, even if withdrawn. If the
+report reveals a missed category, record your own omission and inspect it
+before judging. Require a reproducible explanation for count differences.
+An unsupported exhaustive claim is an evidence gap. A confirmed broken
+target is a defect. Do not demand identical counts for different units.
+
+## 4. Audit the supplied evidence
 
 1. Match the revision, changed paths, commands and exit codes to the card.
    Check the full build separately from focused runs. Verify that named tests
@@ -117,7 +185,7 @@ Quote contradictory numbers together. Distinguish a contradiction from missing
 evidence. A pasted report cannot establish that the run was authentic or that
 the tested working tree exactly matched the reviewed diff.
 
-## 4. Return a decision
+## 5. Return a decision only in phase B
 
 Give separate judgments for the implementation and the report. List findings
 in order of impact. For each, cite the rule, file and line or report excerpt,

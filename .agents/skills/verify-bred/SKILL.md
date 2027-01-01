@@ -88,7 +88,15 @@ If freshness is uncertain, flag the gap.
   optional native check is a limitation. A missing mandatory check leaves the
   card unverified.
 
-## 4. Return one report in the chat
+## 4. Prepare one portable report
+
+For a standalone check, return the report in chat. Within bred-run retain
+it in the writer context until phase B. Never put this handoff in the
+checkout. Required card deliverables such as baseline.md remain reviewable.
+For inventory claims, document the population, unit of counting, inclusion
+and exclusion rules, method, and per-category counts. Explain what establishes
+completeness independently of the extraction method. For method anchors
+include the actual target method, not just file and line existence.
 
 Use the following headings and table columns. Put raw excerpts in fenced
 blocks. The reviewer must be able to check arithmetic from the pasted text.

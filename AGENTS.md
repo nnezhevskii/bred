@@ -19,17 +19,23 @@ that review step only. Never delegate a standalone writer or review task.
   read-only architectural audit. Accept one ID, ranges and disjoint sets.
   No writer report required. No implementation, delegation or execution.
 - [bred-run](.agents/skills/bred-run/SKILL.md) B004 — implement, verify,
-  hand off the report, wait for independent review and summarize or escalate.
+  obtain an independent preliminary assessment, then share the report and
+  wait for a final decision before advancing.
 - bred-implement B004 — implement, verify and return the full report.
 - verify-bred B004 — run verification only and return the full report.
-- bred-spec-review B004 — inspect the supplied report and changes in a
-  separate chat without edits or execution.
+- bred-spec-review B004 — start in a fresh chat with the card ID alone.
+  Supply the report only after the reviewer returns PHASE_A_COMPLETE.
 
 In a full run the parent remains the writer. The child follows the review
 skill in read-only mode. Treat the no-write rule as an instruction unless
 the host actually enforces it. The writer must never approve its own work.
 Only in bred-run, authorize up to three review rounds with that same reviewer.
-The initial review counts as round one. Between rounds the writer may fix
+Each round has two distinct messages to the same reviewer. In phase A
+withhold the current writer report and conclusions. Wait for a recorded
+independent assessment. In phase B provide the evidence and obtain a final
+verdict. Only phase B can approve a card. R1 starts with a clean reviewer.
+R2 and R3 retain earlier evidence but withhold the new report until phase B.
+The initial pair counts as round one. Between rounds the writer may fix
 in-scope findings, supply missing evidence or challenge findings with reasons.
 Only the reviewer can close a finding. Follow the immediate escalation rules
 in bred-run. Report every disagreement, including resolved ones, in chat.
@@ -42,7 +48,7 @@ assignment. The explicit range authorizes only their sequential scheduling.
 For a numbered implementation, review or audit, include this line in your first
 progress update, replacing the placeholders with the actual role and card.
 
-`Bred rules r8-audit | <writer, reviewer or auditor> | <card ID>`
+`Bred rules r8-audit.2 | <writer, reviewer or auditor> | <card ID>`
 
 Use the revision printed here only when these instructions are available.
 If you had to open this file manually because the instructions were missing
@@ -76,7 +82,7 @@ Standalone verification, read-only review and audit do not need this introductio
 | Audit architecture, completeness or readiness across one or more cards | Use [bred-audit](.agents/skills/bred-audit/SKILL.md) independently. |
 | Implement one card | Follow [bred-implement](.agents/skills/bred-implement/SKILL.md), including final verification. |
 | Fix a bug or add a feature outside the card plan | Make the smallest complete change. Run [verify-bred](.agents/skills/verify-bred/SKILL.md) yourself after the final edit. Return its report in the chat. |
-| Review a change or audit a writer's report | Follow [bred-spec-review](.agents/skills/bred-spec-review/SKILL.md) in read-only mode. Inspect the diff, code, requirements and supplied report. Never run Gradle, tests, scripts or the writer's skill. |
+| Review a change or audit a writer's report | Follow [bred-spec-review](.agents/skills/bred-spec-review/SKILL.md) in read-only mode. Inspect requirements and code first, then compare the report. Never run Gradle, tests, scripts or the writer's skill. |
 | Explain existing behavior | Trace the relevant code and state what you can establish. Leave files unchanged. |
 | Add tests or update documentation only | Keep production code unchanged. Verify tests with the writer's skill. For standalone documentation edits check links, examples and claims. |
 
@@ -203,6 +209,7 @@ only the root, whose test sources are restricted to
 `src/test/kotlin/org/nnezh/root`. Confirm discovery in fresh JUnit XML.
 
 Run the card's focused checks and final verification without waiting for a
-second prompt. Send one self-contained report that a fresh reviewer can audit
-without the build directory. Identify unverified requirements and a rollback
+second prompt. Prepare one self-contained report that a reviewer can audit
+without the build directory. In bred-run release it only in phase B.
+Identify unverified requirements and a rollback
 limited to this change. Return control to bred-run after each card. Otherwise stop.
