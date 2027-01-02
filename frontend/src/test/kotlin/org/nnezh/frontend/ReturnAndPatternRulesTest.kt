@@ -125,6 +125,9 @@ class ReturnAndPatternRulesTest {
             rejected(BLOCK_CONTAINS_MORE_THAN_ONE_RETURN, source("if (c) { return 3 }"))
             rejected(BLOCK_CONTAINS_CODE_AFTER_RETURN, source("g()"))
             rejected(BLOCK_CONTAINS_CODE_AFTER_RETURN, source("val y: Int = 1"))
+            // A return inside a `when` branch does not count as another return.
+            rejected(BLOCK_CONTAINS_CODE_AFTER_RETURN, source("when (n) { else -> { return 3 } }"))
+            rejected(BLOCK_CONTAINS_CODE_AFTER_RETURN, source("if (c) { when (n) { else -> { return 3 } } }"))
             program(source(""))
         }
     }

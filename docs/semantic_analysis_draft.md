@@ -571,7 +571,13 @@ Block flow checks ignore synthetic returns and assignments explicitly marked
 - `BLOCK_CONTAINS_CODE_AFTER_RETURN` when ordinary code follows a guaranteed
   return;
 - `BLOCK_CONTAINS_MORE_THAN_ONE_RETURN` when another explicit return appears
-  after a guaranteed return.
+  after a guaranteed return, directly or inside a nested block, `if`, `while`
+  or `for`.
+
+A return inside a `when` branch does not count as another explicit return.
+`return 1 when (n) { else -> { return 2 } }` therefore reports
+`BLOCK_CONTAINS_CODE_AFTER_RETURN`, while `return 1 if (c) { return 3 }`
+reports `BLOCK_CONTAINS_MORE_THAN_ONE_RETURN`.
 
 For-loop bodies retain a separate nested block from the synthetic increment.
 Control-flow checks remain enabled for the original body, including unreachable

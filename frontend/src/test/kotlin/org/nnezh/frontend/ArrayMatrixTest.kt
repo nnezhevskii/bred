@@ -227,6 +227,39 @@ class ArrayMatrixTest {
         assertSame(b, ((write.target as ArrayElementTarget).array as VariableReference).symbol)
     }
 
+    // The rules apply to the concrete types of a specialized function
+
+    @Test
+    fun specializedElementWriteIsCheckedForItsConcreteType() {
+        fun source(call: String) = "fun put<T>(a: Array<T>, x: T) { #a[0]# = x } " +
+            "fun f(p: Array<Int>, outer: Array<Array<Int>>) { $call }"
+        rejected(UNSAFE_ARRAY_STORE, source("put(outer, p)"))
+        // A valid specialization of the same template does not hide the invalid one.
+        rejected(UNSAFE_ARRAY_STORE, source("put(p, 1) put(outer, p)"))
+
+        val program = program(source("put(p, 1)").replace("#", ""))
+        val put = program.functions.single { it.symbol !== program.function("f").symbol }
+        assertTarget(put.symbol, program.function("f").calls().single())
+        assertEquals(listOf(ArrayType(IntType), IntType), put.parameters.map { it.type })
+        val write = put.assignments().single()
+        assertSame(put.parameter("a"), ((write.target as ArrayElementTarget).array as VariableReference).symbol)
+        assertSame(put.parameter("x"), (write.value as VariableReference).symbol)
+    }
+
+    @Test
+    fun emptyArrayIsKnownInASpecializedFunction() {
+        fun source(size: Int) = "fun fill<T>(x: T) { val a: T[$size] #a#[0] = x } fun f() { fill(1) }"
+        rejected(EMPTY_ARRAY_ACCESS, source(0))
+
+        val program = program(source(1).replace("#", ""))
+        val fill = program.functions.single { it.symbol !== program.function("f").symbol }
+        assertTarget(fill.symbol, program.function("f").calls().single())
+        val array = fill.declaration("a") as StaticArrayDeclaration
+        assertEquals(1, array.size)
+        assertEquals(ArrayType(IntType), array.symbol.type)
+        assertSame(array.symbol, ((fill.assignments().single().target as ArrayElementTarget).array as VariableReference).symbol)
+    }
+
     // Returning a reference
 
     private val lifetimes = "$global type Box(arr: Array<Int>) type S = Some(value: Array<Int>) | No " +

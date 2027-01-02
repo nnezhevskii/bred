@@ -1454,6 +1454,18 @@ class SemanticAnalyzerTest {
     }
 
     @Test
+    fun `return inside when after return is reported as code after return`() {
+        for ((tail, error) in listOf(
+            "when (n) { else -> { return 2 } }" to SemanticErrorType.BLOCK_CONTAINS_CODE_AFTER_RETURN,
+            "if (true) { return 3 }" to SemanticErrorType.BLOCK_CONTAINS_MORE_THAN_ONE_RETURN,
+            "while (true) { return 3 }" to SemanticErrorType.BLOCK_CONTAINS_MORE_THAN_ONE_RETURN,
+            "for (i in 0 to 2) { return 3 }" to SemanticErrorType.BLOCK_CONTAINS_MORE_THAN_ONE_RETURN,
+        )) {
+            assertSingleSemanticError("fun answer(n: Int): Int { return 1 $tail }", error, BlockAstNode::class.java)
+        }
+    }
+
+    @Test
     fun `multiple returns in one block are a semantic error`() {
         assertSingleSemanticError(
             """
