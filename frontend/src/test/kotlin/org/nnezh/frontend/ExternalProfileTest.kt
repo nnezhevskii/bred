@@ -7,6 +7,32 @@ import org.nnezh.bred.common.TypeRef
 import org.nnezh.typedast.*
 
 class ExternalProfileTest {
+    @Test
+    fun externalRequestsShareConcreteTypesWithSource() {
+        val library = FrontendInput(LIBRARY_FILE, "type Maybe<T> = Nothing | Just<T>(value: T)")
+        val maybe = ExternalType.Named("Maybe", listOf(ExternalType.Int))
+        val profile = FrontendEnvironment(library, listOf(
+            ExternalSignature("reader", "fetch", emptyList(), maybe),
+            ExternalSignature("sink", "save", listOf(ExternalType.Array(maybe)), ExternalType.Unit),
+        ))
+        for (text in listOf("fun f() {}", "fun f(): Maybe<Int> { return fetch() }")) {
+            val source = FrontendInput(USER_FILE, text)
+            val result = assertInstanceOf(FrontendResult.Success::class.java, buildProgram(source, profile))
+            assertSameResult(result, buildProgram(source, profile))
+            val program = result.program
+            val sum = program.types.single() as SumDefinition
+            assertEquals("Maybe_Int", sum.symbol.name)
+            assertEquals(IntType, sum.variants.last().fields.single().type)
+            val (fetch, save) = program.externals.map { it.symbol }
+            assertSame(sum.symbol, (fetch.returnType as SumType).symbol)
+            assertEquals(listOf(ArrayType(SumType(sum.symbol))), save.parameterTypes)
+            if ("fetch" in text) {
+                assertSame(fetch, program.function("f").calls().single().target)
+                assertSame(sum.symbol, (program.function("f").symbol.returnType as SumType).symbol)
+            }
+        }
+    }
+
     private val int = TypeRef("Int")
     private val string = TypeRef("String")
     private val read = ExternalFunctionSpec("read", listOf(int), int)

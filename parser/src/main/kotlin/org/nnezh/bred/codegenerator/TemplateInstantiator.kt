@@ -43,6 +43,8 @@ import org.nnezh.bred.ast.WhenStatementAstNode
 import org.nnezh.bred.ast.WhileStatementAstNode
 import org.nnezh.bred.ast.atLocationOf
 import org.nnezh.bred.ast.cloneSubtree
+import org.nnezh.bred.common.ExternalFunctionSpecs.ExternalFunctionSpec
+import org.nnezh.bred.common.FunctionSignature as ExternalSignature
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeRef
 import org.nnezh.bred.common.TypeSign
@@ -63,7 +65,8 @@ class TemplateInstantiator(
     private lateinit var templateVariantOwners: Map<String, List<DeclareSumTypeASTNode>>
     private lateinit var typeClassMethods: Map<String, List<TypeClassMethodOwner>>
     private lateinit var globalScope: Scope
-    private val externsByName by lazy { context.externFunctionSignatures.groupBy { it.name } }
+    private var concreteExternals: List<ExternalSignature>? = null
+    private val externsByName by lazy { (concreteExternals ?: context.externFunctionSignatures).groupBy { it.name } }
 
     private val generatedTemplates: MutableMap<TemplateInstanceKey, FunctionDeclAstNode> = mutableMapOf()
     private val generatedTypes: MutableMap<TypeInstanceKey, DeclareTypeASTNode> = mutableMapOf()
@@ -73,13 +76,26 @@ class TemplateInstantiator(
     private val typeNames = mutableSetOf<String>()
 
     fun instantiate(root: ProgramRoot): Either<ASTError, ProgramRoot> =
+        instantiate(root, specializeExternals = false)
+
+    fun instantiateWithExternals(root: ProgramRoot): Either<ASTError, Pair<ProgramRoot, List<ExternalFunctionSpec>>> =
+        instantiate(root, specializeExternals = true).map { program ->
+            program to checkNotNull(concreteExternals).map {
+                ExternalFunctionSpec(it.name, it.args.map(TypeSign::toTypeRef), it.resultType.toTypeRef())
+            }
+        }
+
+    private fun instantiate(
+        root: ProgramRoot,
+        specializeExternals: Boolean,
+    ): Either<ASTError, ProgramRoot> =
         try {
-            Either.Right(instantiateOrAbort(root))
+            Either.Right(instantiateOrAbort(root, specializeExternals))
         } catch (abort: InstantiationAbort) {
             Either.Left(abort.error)
         }
 
-    private fun instantiateOrAbort(root: ProgramRoot): ProgramRoot {
+    private fun instantiateOrAbort(root: ProgramRoot, specializeExternals: Boolean): ProgramRoot {
         validateTypeClassesAndInstances(root)
         root.functions.filter { it.genericParams.isEmpty() }.mapTo(functionNames) { it.name }
         root.types.filter { it.genericParams.isEmpty() }.mapTo(typeNames) { it.name }
@@ -99,6 +115,16 @@ class TemplateInstantiator(
         typeClassMethods = root.typeClasses
             .flatMap { typeClass -> typeClass.methods.map { method -> TypeClassMethodOwner(typeClass, method.name) } }
             .groupBy { it.methodName }
+
+        // Resolve requests before bodies so inference and C2 see the same concrete signatures.
+        if (specializeExternals) {
+            concreteExternals = context.externFunctionSignatures.map { signature ->
+                signature.copy(
+                    args = signature.args.map { replaceType(it, emptyMap()) },
+                    resultType = replaceType(signature.resultType, emptyMap()),
+                )
+            }
+        }
 
         val instanceFunctions = root.instances.flatMap { instance ->
             instance.methods.map { method ->

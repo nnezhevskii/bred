@@ -44,6 +44,17 @@ internal class ConcreteDeclarations(
     val externals: List<ExternalFunction>,
 )
 
+internal fun valueLayoutError(definitions: List<TypeDefinition>): Diagnostic? {
+    val ids = mutableSetOf<TypeId>()
+    check(definitions.all { ids.add(it.symbol.id) }) { "Duplicate TypeId before layout validation" }
+    val cycle = findValueLayoutCycle(definitions) ?: return null
+    return Diagnostic(
+        DiagnosticCode.CYCLIC_VALUE_LAYOUT,
+        "Value layout cycle: ${cycle.joinToString(" -> ") { it.name }}",
+        cycle.first().origin,
+    )
+}
+
 /** Builds declarations or the first complete test program from one session. Use once. */
 internal class TypedASTBuilder(private val session: FrontendSession) {
     private val context = session.context
@@ -59,8 +70,10 @@ internal class TypedASTBuilder(private val session: FrontendSession) {
         if (errors.isNotEmpty()) return NonEmpty(errors).left()
 
         session.root.types.forEach(::register)
+        val definitions = registered.values.map(::define)
+        valueLayoutError(definitions)?.let { return NonEmpty(listOf(it)).left() }
         return ConcreteDeclarations(
-            registered.values.map(::define),
+            definitions,
             session.root.functions.map(::declare),
             declareExternals(),
         ).right()

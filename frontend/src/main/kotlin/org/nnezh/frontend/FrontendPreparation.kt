@@ -47,18 +47,21 @@ internal fun prepare(
     onPhase(FrontendPhase.C1)
     val c1 = ProgramContextCollector(externals).collect(r1)
     onPhase(FrontendPhase.R2)
-    val r2 = TemplateInstantiator(c1).instantiate(r1).mapLeft { error ->
+    val (r2, concreteExternals) = TemplateInstantiator(c1).instantiateWithExternals(r1).mapLeft { error ->
         val diagnostic = error.specializationNameCollisionAt?.let {
             Diagnostic(DiagnosticCode.SPECIALIZATION_NAME_COLLISION, error.message, it.construct())
         } ?: error.ambiguousTemplateVariantAt?.let {
             Diagnostic(DiagnosticCode.AMBIGUOUS_TEMPLATE_VARIANT, error.message, it.construct())
         } ?: error.typeArgumentMismatchAt?.let {
             Diagnostic(DiagnosticCode.TYPE_INFERENCE_FAILED, error.message, it.construct())
-        }
+        } ?: if (error.message.startsWith("Recursive type specialization: ")) {
+            // This R2 failure carries only a message, without a source location.
+            Diagnostic(DiagnosticCode.RECURSIVE_TYPE_SPECIALIZATION, error.message, null)
+        } else null
         PreparationFailure(listOf(error.message), listOfNotNull(diagnostic))
     }.bind()
     onPhase(FrontendPhase.C2)
-    val c2 = ProgramContextCollector(externals).collect(r2)
+    val c2 = ProgramContextCollector(concreteExternals).collect(r2)
     onPhase(FrontendPhase.R3)
     val r3 = ProgramTypeResolver(c2).resolve(r2).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
     checkExternalConflicts(r3, c2)
