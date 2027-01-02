@@ -20,10 +20,43 @@ import org.nnezh.bred.ast.TypeClassMethodDeclAstNode
 import org.nnezh.bred.ast.children
 import org.nnezh.bred.common.TypeNames
 import org.nnezh.bred.common.TypeSign
+import org.nnezh.lexer.Token
 import org.nnezh.typedast.NodeOrigin
+import org.nnezh.typedast.SourceSpan
 
 private val builtInParameterCounts = with(TypeNames) {
     listOf(INT, LONG, DOUBLE, STRING, BOOLEAN, UNIT).associateWith { 0 } + (ARRAY to 1)
+}
+
+/**
+ * GenericParam has no location in R0. Use the already parsed declaration headers
+ * to point at the exact name token. A constraint after ':' or '+' is a use.
+ */
+internal fun reservedTypeName(tokens: List<Token>, file: String): Diagnostic? {
+    fun checkName(token: Token): Diagnostic? {
+        if (token.lexeme !in builtInParameterCounts) return null
+        val range = checkNotNull(token.range)
+        return Diagnostic(
+            DiagnosticCode.RESERVED_TYPE_NAME,
+            "Reserved type name '${token.lexeme}'",
+            NodeOrigin.Source(SourceSpan(file, range.start.toPosition(), range.end.toPosition())),
+        )
+    }
+
+    for ((index, keyword) in tokens.withIndex()) {
+        if (keyword !is Token.Keyword.Type && keyword !is Token.Keyword.Fun && keyword !is Token.Keyword.Typeclass) continue
+        val name = if (tokens[index + 1] is Token.Keyword.Mut) index + 2 else index + 1
+        if (keyword is Token.Keyword.Type) checkName(tokens[name])?.let { return it }
+        if (tokens[name + 1] !is Token.Operator.Lt) continue
+        var cursor = name + 1
+        while (tokens[cursor] !is Token.Operator.Gt) {
+            if (tokens[cursor] is Token.Operator.Lt || tokens[cursor] is Token.Punctuation.Comma) {
+                checkName(tokens[cursor + 1])?.let { return it }
+            }
+            cursor++
+        }
+    }
+    return null
 }
 
 /**

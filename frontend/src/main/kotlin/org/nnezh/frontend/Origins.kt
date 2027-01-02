@@ -54,4 +54,4 @@ internal fun NodeLocation.beforeClosingBrace(): NodeOrigin {
 private fun NodeLocation.span(range: SourceRange) =
     SourceSpan(checkNotNull(file) { "No file recorded at $range" }, range.start.toPosition(), range.end.toPosition())
 
-private fun SourcePoint.toPosition() = Position(line, column, offset)
+internal fun SourcePoint.toPosition() = Position(line, column, offset)

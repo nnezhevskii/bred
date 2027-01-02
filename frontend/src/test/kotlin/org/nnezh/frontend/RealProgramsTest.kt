@@ -28,8 +28,7 @@ class RealProgramsTest {
         externals: List<ExternalFunctionSpec> = standard,
         providers: List<String> = externals.map { RUNTIME },
     ): FrontendResult.Success {
-        val session = prepareSession(parseProgram(source, library), externals, providers).getOrElse { error("$it") }
-        return when (val result = TypedASTBuilder(session).buildWithVariables()) {
+        return when (val result = buildProgram(source, library, externals, providers)) {
             is FrontendResult.Success -> result
             is FrontendResult.Failure -> error(result.errors.joinToString())
             is FrontendResult.InternalError -> error(result.message)
@@ -92,6 +91,26 @@ class RealProgramsTest {
     }
 
     // A, B and shadowing
+
+    @Test
+    fun preparationRunsOncePerProgram() {
+        val phases = mutableListOf<FrontendPhase>()
+        val expected = listOf(
+            FrontendPhase.R0, FrontendPhase.TYPE_ARGUMENTS, FrontendPhase.C0, FrontendPhase.R1,
+            FrontendPhase.C1, FrontendPhase.R2, FrontendPhase.C2, FrontendPhase.R3,
+            FrontendPhase.ANALYSIS, FrontendPhase.BUILD,
+        )
+        for ((source, library) in listOf(a to null, b to stdlib)) {
+            phases.clear()
+            assertInstanceOf(FrontendResult.Success::class.java, buildProgram(source, library, onPhase = phases::add))
+            assertEquals(expected, phases)
+        }
+
+        phases.clear()
+        val bad = "type Box<T>(x: T) type Holder(b: Box)"
+        assertInstanceOf(FrontendResult.Failure::class.java, buildProgram(bad, onPhase = phases::add))
+        assertEquals(listOf(FrontendPhase.R0, FrontendPhase.TYPE_ARGUMENTS), phases)
+    }
 
     @Test
     fun programAIsTheSameWithAndWithoutTheLibrary() {
