@@ -24,7 +24,7 @@ internal fun assertTarget(expected: FunctionSymbol, call: CallExpression) =
     assertSame(expected, call.target) { "Expected a call of ${expected.name}, got ${call.target.name}" }
 
 /** Operands come before the node that uses them. */
-private fun TypedExpression.subtree(): Sequence<TypedExpression> =
+internal fun TypedExpression.subtree(): Sequence<TypedExpression> =
     children().asSequence().flatMap { it.subtree() } + this
 
 private fun TypedExpression.children(): List<TypedExpression> = when (this) {
