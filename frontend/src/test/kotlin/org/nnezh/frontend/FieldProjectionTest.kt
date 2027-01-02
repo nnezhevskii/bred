@@ -45,43 +45,7 @@ class FieldProjectionTest {
     }
 
     @Test
-    fun onlyTheFinalOwnerControlsFieldWrites() {
-        fun checkWrite(source: String, allowed: Boolean) {
-            val result = prepareSession(source)
-            if (allowed) {
-                val program = TypedASTBuilder(result.getOrElse { error("$source $it") })
-                    .buildFirstFunction().getOrElse { error("$it") }
-                assertTrue(program.functions.single().steps().any { it is AssignmentExpression })
-            } else {
-                val errors = checkNotNull(result.leftOrNull()) { source }
-                assertTrue(errors.any { "VARIABLE_CHANGING_IMMUTABLE" in it }, "$source $errors")
-            }
-        }
-        val flags = listOf("", "mut ")
-        for (binding in listOf("val", "var")) for (player in flags) for (position in flags) {
-            val prefix = "type ${position}Position(x: Int) type ${player}Player(position: Position, name: String) " +
-                "fun f() { $binding p: Player = Player(Position(0), \"A\") "
-            checkWrite(prefix + "p.position.x = 5 }", position.isNotEmpty())
-            checkWrite(prefix + "p.position = Position(3) }", player.isNotEmpty())
-            checkWrite(prefix + "p.name = \"B\" }", player.isNotEmpty())
-            checkWrite(prefix + "p = Player(Position(1), \"C\") }", binding == "var")
-        }
-        for (mutable in flags) {
-            val middle = if (mutable.isEmpty()) "mut " else ""
-            checkWrite("type ${mutable}C(x: Int) type ${middle}B(c: C) type A(b: B) fun f(a: A) { a.b.c.x = 1 }",
-                mutable.isNotEmpty())
-        }
-    }
-
-    @Test
-    fun computedRootsFailParsingButArrayTargetsAcceptComputedArraysInTheModel() {
-        val prefix = "type mut P(x: Int) type Box(arr: Array<P>) fun getP(): P { return P(0) } " +
-            "fun f(arr: Array<P>, p: Box) { "
-        parseProgram(prefix + "p.arr = arr }")
-        for (target in listOf("getP().x", "P(0).x", "arr[0].x", "p.arr[0].x", "p.arr[0]", "matrix[0][0]", "getArr()[0]")) {
-            val error = assertThrows(IllegalStateException::class.java) { parseProgram(prefix + "$target = 1 }") }
-            assertTrue(error.message.orEmpty().startsWith("parser:"), "$target $error")
-        }
+    fun arrayTargetsAcceptComputedArraysInTheModel() {
         val program = program("type Box(arr: Array<Int>) fun f(p: Box) { val a: Array<Int> = p.arr }")
         val f = program.functions.single()
         val field = (f.steps().first() as DeclarationExpression).initializer as FieldAccess

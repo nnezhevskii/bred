@@ -4,6 +4,7 @@ import arrow.core.getOrElse
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.nnezh.typedast.*
+import org.opentest4j.AssertionFailedError
 
 class CallProjectionTest {
     private fun FunctionDefinition.steps() = (body as BlockExpression).expressions
@@ -64,37 +65,78 @@ class CallProjectionTest {
         }
     }
 
-    @Test
-    fun programAUsesTwoConcreteIdentities() {
-        val session = prepareSession("""
-            fun id<T>(x: T): T { return x }
-            fun main() {
-                val a: Int = id<Int>(42)
-                val b: Double = id<Double>(3.14)
-                val c: Int = id<Int>(100)
-            }
-        """.trimIndent(), externals = emptyList()).getOrElse { error("$it") }
-        val program = TypedASTBuilder(session).buildFirstFunction().getOrElse { error("$it") }
-        assertTrue(program.externals.isEmpty())
-        assertEquals(3, program.functions.size)
-        val steps = program.functions.single { it.symbol.name == "main" }.steps()
+    private val programA = """
+        fun id<T>(x: T): T { return x }
+        fun main() {
+            val a: Int = id<Int>(42)
+            val b: Double = id<Double>(3.14)
+            val c: Int = id<Int>(100)
+        }
+    """.trimIndent()
+
+    private fun programA(extra: String = ""): TypedProgram {
+        val session = prepareSession(programA + extra, externals = emptyList()).getOrElse { error("$it") }
+        return TypedASTBuilder(session).buildFirstFunction().getOrElse { error("$it") }
+    }
+
+    /** Everything that section 11 says about A except the absence of other functions. */
+    private fun checkProgramA(program: TypedProgram) {
+        val main = program.function("main")
+        val ids = listOf(program.function("id_Int_Int") to IntType, program.function("id_Double_Double") to DoubleType)
+        for ((id, type) in ids) {
+            assertEquals(listOf(type), id.symbol.parameterTypes)
+            assertEquals(type, id.symbol.returnType)
+            val returned = id.steps().single() as ReturnExpression
+            assertSame(id.parameter("x"), (returned.value as VariableReference).symbol)
+        }
+
+        val steps = main.steps()
         assertEquals(4, steps.size)
+        assertEquals(listOf("a", "b", "c").map(main::declaration), steps.take(3))
         val exit = steps.last() as ReturnExpression
         assertTrue(exit.origin is NodeOrigin.Synthetic && exit.value is UnitLiteral)
-        val declarations = steps.take(3).map { it as DeclarationExpression }
-        assertEquals(listOf("a", "b", "c"), declarations.map { it.symbol.name })
-        val (a, b, c) = declarations.map { it.initializer as CallExpression }
-        assertSame(a.target, c.target)
-        assertNotSame(a.target, b.target)
+
+        val (a, b, c) = main.calls().also { assertEquals(3, it.size) }
+        assertEquals(listOf(a, b, c), steps.take(3).map { (it as DeclarationExpression).initializer })
         assertEquals(42, (a.arguments.single() as IntLiteral).value)
         assertEquals(3.14, (b.arguments.single() as DoubleLiteral).value)
         assertEquals(100, (c.arguments.single() as IntLiteral).value)
-        for ((call, type) in listOf(a to IntType, b to DoubleType)) {
-            val definition = program.functions.single { it.symbol === call.target }
-            assertEquals(listOf(type), definition.symbol.parameterTypes)
-            assertEquals(type, definition.symbol.returnType)
-            val returned = definition.steps().single() as ReturnExpression
-            assertSame(definition.parameters.single(), (returned.value as VariableReference).symbol)
+        val (int, double) = ids.map { it.first.symbol }
+        assertTarget(int, a)
+        assertTarget(double, b)
+        assertTarget(int, c)
+    }
+
+    @Test
+    fun programAUsesTwoConcreteIdentities() {
+        val program = programA()
+        assertTrue(program.externals.isEmpty())
+        assertEquals(3, program.functions.size)
+        checkProgramA(program)
+    }
+
+    @Test
+    fun changedTargetOfTheSameTypeIsDetected() {
+        val program = programA("\nfun int(x: Int): Int { return x }\nfun double(x: Double): Double { return x }")
+        checkProgramA(program)
+        for ((variable, expected, other) in listOf(
+            Triple("a", "id_Int_Int", "int"), Triple("b", "id_Double_Double", "double"), Triple("c", "id_Int_Int", "int"),
+        )) {
+            // The copy is a valid program, so only the check can notice the change.
+            val changed = program.redirected(variable, program.function(other).symbol)
+            val error = assertThrows(AssertionFailedError::class.java) { checkProgramA(changed) }
+            assertTrue(error.message!!.startsWith("Expected a call of $expected, got $other"), error.message)
         }
+    }
+
+    /** A copy of the program where the call that initializes this variable of main has another target. */
+    private fun TypedProgram.redirected(variable: String, target: FunctionSymbol): TypedProgram {
+        val main = function("main")
+        val old = main.declaration(variable) as DeclarationExpression
+        val call = old.initializer as CallExpression
+        val new = DeclarationExpression(old.symbol, CallExpression(target, call.arguments, call.origin), old.origin)
+        val body = BlockExpression(main.steps().map { if (it === old) new else it }, main.body.origin)
+        val copy = FunctionDefinition(main.symbol, main.parameters, body, main.origin)
+        return TypedProgram(types, globals, functions.map { if (it === main) copy else it }, externals)
     }
 }

@@ -18,8 +18,6 @@ class WhenVariantProjectionTest {
 
     private fun program(source: String) = build(session(source)).program
 
-    private fun TypedProgram.function(name: String = "f") = functions.single { it.symbol.name == name }
-
     private fun TypedProgram.body(name: String = "f") =
         (function(name).body as BlockExpression).also { assertEquals(NeverType, it.type) }.expressions
 
@@ -57,10 +55,11 @@ class WhenVariantProjectionTest {
         val program = build(session).program
         val extract = program.function("extract")
         val (declaration, match, returned) = program.body("extract").also { assertEquals(3, it.size) }
-        val result = (declaration as DeclarationExpression).symbol
+        val result = extract.declaration("result").symbol
+        assertSame(result, (declaration as DeclarationExpression).symbol)
         match as MatchExpression
         assertEquals(UnitType, match.type)
-        assertSame(extract.parameters.single(), (match.subject as VariableReference).symbol)
+        assertSame(extract.parameter("m"), (match.subject as VariableReference).symbol)
         assertSame(result, ((returned as ReturnExpression).value as VariableReference).symbol)
 
         val sum = program.types.filterIsInstance<SumDefinition>().single { it.symbol == (match.subject.type as SumType).symbol }
@@ -81,6 +80,9 @@ class WhenVariantProjectionTest {
         assertSame(result, (first.target as VariableTarget).symbol)
         assertSame(result, (second.target as VariableTarget).symbol)
         assertSame(x, (first.value as VariableReference).symbol)
+
+        // A pattern selects a variant without calling it.
+        assertTrue(extract.calls().isEmpty())
 
         assertEquals(place(source, "Just(x) -> { result = x }"), some.origin)
         assertEquals(place(source, "Just(x)"), some.pattern.origin)
@@ -120,6 +122,7 @@ class WhenVariantProjectionTest {
                 "fun f(a: A, b: B) { when (a) { Foo(n) -> { Foo(n) } Other -> { } } " +
                 "when (b) { make() -> { } Foo(s, n) -> { Foo(n) } make() -> { } First -> { } } }",
         )
+        assertEquals(listOf("Foo", "make", "Foo", "make"), program.function("f").calls().map { it.target.name })
         val (first, second) = program.body().filterIsInstance<MatchExpression>()
         assertEquals(listOf("Foo", "Other").map { program.sum("A").variant(it) }, first.branches.map { it.variant().variant })
         val (made, foo, again, last) = second.branches.also { assertEquals(4, it.size) }
@@ -153,7 +156,7 @@ class WhenVariantProjectionTest {
         """.trimIndent())
         val (value, variant) = (program.body().first() as MatchExpression).branches
         val call = (value.pattern as ValuePattern).value as CallExpression
-        assertSame(program.function().parameters.single(), (call.arguments.single() as VariableReference).symbol)
+        assertSame(program.function("f").parameters.single(), (call.arguments.single() as VariableReference).symbol)
         assertSame(program.sum("B").variant("Foo"), variant.variant().variant)
         assertEquals(2, variant.statements().size)
         variant.statements().zip(variant.variant().bindings).forEach { (statement, binding) ->
