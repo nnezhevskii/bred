@@ -6,6 +6,7 @@ import arrow.core.raise.Raise
 import arrow.core.raise.either
 import org.nnezh.SemanticAnalyzer
 import org.nnezh.SemanticDiagnosticFormatter
+import org.nnezh.bred.ast.ASTNode
 import org.nnezh.bred.ast.AbstractSyntaxTreeBuilder
 import org.nnezh.bred.ast.ProgramRoot
 import org.nnezh.bred.codegenerator.TemplateInstantiator
@@ -19,7 +20,7 @@ import org.nnezh.typedast.NodeOrigin
 import org.nnezh.typedast.Position
 import org.nnezh.typedast.SourceSpan
 
-/** The first failed step, with structured diagnostics for written types and conflicting type arguments. */
+/** The first failed step, with structured diagnostics where available. */
 internal class PreparationFailure(val messages: List<String>, val errors: List<Diagnostic> = emptyList())
 
 internal enum class FrontendPhase { R0, TYPE_ARGUMENTS, C0, R1, C1, R2, C2, R3, ANALYSIS, BUILD }
@@ -31,32 +32,58 @@ internal fun prepare(
     providers: List<String>,
     onPhase: (FrontendPhase) -> Unit = {},
 ): Either<PreparationFailure, FrontendSession> = either {
+    // Even the written-type check indexes templates by name.
+    checkDeclarations(r0)
+    checkExternalTypes(r0, externals, providers)
     onPhase(FrontendPhase.TYPE_ARGUMENTS)
     val typeErrors = checkTypeArguments(r0, externals.map { it.name }.toSet())
     if (typeErrors.isNotEmpty()) raise(PreparationFailure(typeErrors.map { it.message }, typeErrors))
 
     onPhase(FrontendPhase.C0)
     val c0 = ProgramContextCollector(externals).collect(r0)
+    checkExternalKeys(c0, providers)
     onPhase(FrontendPhase.R1)
     val r1 = ProgramTypeResolver(c0).resolve(r0).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
     onPhase(FrontendPhase.C1)
     val c1 = ProgramContextCollector(externals).collect(r1)
     onPhase(FrontendPhase.R2)
     val r2 = TemplateInstantiator(c1).instantiate(r1).mapLeft { error ->
-        val mismatch = error.typeArgumentMismatchAt?.let {
+        val diagnostic = error.specializationNameCollisionAt?.let {
+            Diagnostic(DiagnosticCode.SPECIALIZATION_NAME_COLLISION, error.message, it.construct())
+        } ?: error.ambiguousTemplateVariantAt?.let {
+            Diagnostic(DiagnosticCode.AMBIGUOUS_TEMPLATE_VARIANT, error.message, it.construct())
+        } ?: error.typeArgumentMismatchAt?.let {
             Diagnostic(DiagnosticCode.TYPE_INFERENCE_FAILED, error.message, it.construct())
         }
-        PreparationFailure(listOf(error.message), listOfNotNull(mismatch))
+        PreparationFailure(listOf(error.message), listOfNotNull(diagnostic))
     }.bind()
     onPhase(FrontendPhase.C2)
     val c2 = ProgramContextCollector(externals).collect(r2)
     onPhase(FrontendPhase.R3)
     val r3 = ProgramTypeResolver(c2).resolve(r2).mapLeft { PreparationFailure(listOf(it.message)) }.bind()
+    checkExternalConflicts(r3, c2)
     onPhase(FrontendPhase.ANALYSIS)
     val analysis = SemanticAnalyzer(c2).analyzeWithResult(r3)
         .mapLeft { errors -> PreparationFailure(errors.map { SemanticDiagnosticFormatter().format(it) }) }
         .bind()
     FrontendSession(r3, c2, analysis, providers, ExplicitCalls(r0))
+}
+
+private fun Raise<PreparationFailure>.checkDeclarations(root: ProgramRoot) {
+    fun <T : ASTNode> unique(nodes: List<T>, code: DiagnosticCode, nameOf: (T) -> String) {
+        val seen = mutableSetOf<String>()
+        for (node in nodes) {
+            val name = nameOf(node)
+            if (!seen.add(name)) {
+                val error = Diagnostic(code, "Duplicate declaration '$name'", node.place.construct())
+                raise(PreparationFailure(listOf(error.message), listOf(error)))
+            }
+        }
+    }
+
+    unique(root.types, DiagnosticCode.REDEFINE_TYPE) { it.name }
+    unique(root.functions, DiagnosticCode.REDEFINE_FUNCTION) { it.name }
+    unique(root.globalVariables, DiagnosticCode.VARIABLE_REDECLARATION) { it.name }
 }
 
 internal const val RUNTIME = "runtime"

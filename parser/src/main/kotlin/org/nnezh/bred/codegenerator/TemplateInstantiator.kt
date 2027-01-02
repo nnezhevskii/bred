@@ -2,6 +2,7 @@ package org.nnezh.bred.codegenerator
 
 import arrow.core.Either
 import org.nnezh.bred.ast.ASTError
+import org.nnezh.bred.ast.ASTNode
 import org.nnezh.bred.ast.ArrayDeclarationASTNode
 import org.nnezh.bred.ast.ArrayElementAccessASTNode
 import org.nnezh.bred.ast.ArrayInitializationExpressionASTNode
@@ -59,7 +60,7 @@ class TemplateInstantiator(
     private val operatorTypes = OperatorTypeRules(context)
     private lateinit var templates: Map<String, FunctionDeclAstNode>
     private lateinit var templateTypes: Map<String, DeclareTypeASTNode>
-    private lateinit var templateVariantOwners: Map<String, DeclareSumTypeASTNode>
+    private lateinit var templateVariantOwners: Map<String, List<DeclareSumTypeASTNode>>
     private lateinit var typeClassMethods: Map<String, List<TypeClassMethodOwner>>
     private lateinit var globalScope: Scope
     private val externsByName by lazy { context.externFunctionSignatures.groupBy { it.name } }
@@ -68,7 +69,8 @@ class TemplateInstantiator(
     private val generatedTypes: MutableMap<TypeInstanceKey, DeclareTypeASTNode> = mutableMapOf()
     private val activeTypes = linkedMapOf<String, String>()
     private val templatesInProgress: MutableSet<TemplateInstanceKey> = mutableSetOf()
-    private val signaturesByName: MutableMap<String, FunctionSignature> = mutableMapOf()
+    private val functionNames = mutableSetOf<String>()
+    private val typeNames = mutableSetOf<String>()
 
     fun instantiate(root: ProgramRoot): Either<ASTError, ProgramRoot> =
         try {
@@ -79,6 +81,8 @@ class TemplateInstantiator(
 
     private fun instantiateOrAbort(root: ProgramRoot): ProgramRoot {
         validateTypeClassesAndInstances(root)
+        root.functions.filter { it.genericParams.isEmpty() }.mapTo(functionNames) { it.name }
+        root.types.filter { it.genericParams.isEmpty() }.mapTo(typeNames) { it.name }
 
         templates = root.functions
             .filter { it.genericParams.isNotEmpty() }
@@ -90,7 +94,7 @@ class TemplateInstantiator(
         templateVariantOwners = templateTypes.values
             .filterIsInstance<DeclareSumTypeASTNode>()
             .flatMap { sumType -> sumType.variants.map { variant -> variant.name to sumType } }
-            .toMap()
+            .groupBy({ it.first }, { it.second })
 
         typeClassMethods = root.typeClasses
             .flatMap { typeClass -> typeClass.methods.map { method -> TypeClassMethodOwner(typeClass, method.name) } }
@@ -100,6 +104,7 @@ class TemplateInstantiator(
             instance.methods.map { method ->
                 // Keep the dispatch name and call expressions unchanged while specializing types.
                 val name = mangleFunctionName(method.name, method.arguments, method.result)
+                if (!functionNames.add(name)) collision("function", name, method)
                 AstCloner.cloneFunctionWithDeclarationTypes(method) { replaceType(it, emptyMap()) }
                     .copy(name = name).atLocationOf(method)
             }
@@ -123,12 +128,16 @@ class TemplateInstantiator(
             .map { function -> specializeSignature(cloneSubtree(function)) }
         val concreteFunctions = declarations.map(::transformConcreteBody)
 
-        val allFunctions = mutableListOf<FunctionDeclAstNode>()
-        (concreteFunctions + instanceFunctions).forEach { addFunctionOrAbort(allFunctions, it) }
-        generatedTemplates.values.forEach { addFunctionOrAbort(allFunctions, it) }
+        // The legacy routes do not run the frontend declaration check.
+        val signatures = mutableMapOf<String, FunctionSignature>()
+        for (function in concreteFunctions) {
+            val signature = FunctionSignature(function.arguments.map { it.scopeType() }, function.result)
+            val previous = signatures.put(function.name, signature)
+            if (previous != null && previous != signature) fail("Generated function name collision for ${function.name}")
+        }
 
         return ProgramRoot(
-            functions = allFunctions,
+            functions = (concreteFunctions + instanceFunctions + generatedTemplates.values).toMutableList(),
             globalVariables = root.globalVariables.map { transformGlobalVariable(it, TemplateRewriteContext.empty()) },
             types = concreteTypes + generatedTypes.values,
             typeClasses = emptyList(),
@@ -158,8 +167,6 @@ class TemplateInstantiator(
         generatedTemplates[key]?.let { return it }
 
         val generatedName = mangleFunctionName(template.name, replacedArguments, replacedResult)
-        val reservedSignature = FunctionSignature(replacedArguments.map { it.scopeType() }, replacedResult)
-        ensureNameAvailable(generatedName, reservedSignature)
         if (key in templatesInProgress) {
             return template.copy(
                 name = generatedName,
@@ -169,6 +176,7 @@ class TemplateInstantiator(
             ).atLocationOf(template)
         }
 
+        if (!functionNames.add(generatedName)) collision("function", generatedName, template)
         templatesInProgress.add(key)
         val scope = Scope(globalScope)
         replacedArguments.forEach { scope.bind(it.name, it.scopeType()) }
@@ -351,7 +359,7 @@ class TemplateInstantiator(
             return FunctionCallExpressionASTNode(generated.name, transformedArguments).atLocationOf(expression)
         }
 
-        specializedConstructorType(expression.name, transformedTypeArguments)?.let { type ->
+        specializedConstructorType(expression, transformedTypeArguments)?.let { type ->
             val name = if (expression.name in templateTypes) type.name else expression.name
             return FunctionCallExpressionASTNode(name, transformedArguments).atLocationOf(expression)
         }
@@ -377,10 +385,20 @@ class TemplateInstantiator(
         ).atLocationOf(expression)
     }
 
-    private fun specializedConstructorType(name: String, typeArguments: List<TypeSign>): TypeSign? {
+    private fun specializedConstructorType(expression: FunctionCallExpressionASTNode, typeArguments: List<TypeSign>): TypeSign? {
         if (typeArguments.isEmpty()) return null
-        val template = templateTypes[name] ?: templateVariantOwners[name] ?: return null
-        return instantiateTemplateType(template, typeArguments)
+        val name = expression.name
+        templateTypes[name]?.let { return instantiateTemplateType(it, typeArguments) }
+        val owners = templateVariantOwners[name] ?: return null
+        val matching = owners.filter { it.genericParams.size == typeArguments.size }
+        if (matching.size > 1) {
+            val message = "Ambiguous template variant '$name' in ${matching.joinToString { it.name }}"
+            throw InstantiationAbort(ASTError(message, ambiguousTemplateVariantAt = expression.location))
+        }
+        // Keep the existing arity diagnostic for a single owner on the standalone route.
+        val owner = matching.singleOrNull() ?: owners.singleOrNull()
+            ?: fail("No template variant '$name' takes ${typeArguments.size} type arguments")
+        return instantiateTemplateType(owner, typeArguments)
     }
 
     private fun resolveTypeClassMethod(
@@ -446,7 +464,7 @@ class TemplateInstantiator(
                     return replaceType(template.result, mapping)
                 }
                 val typeArguments = expression.typeArguments.map { replaceType(it, rewriteContext.typeMapping) }
-                val owner = specializedConstructorType(expression.name, typeArguments)
+                val owner = specializedConstructorType(expression, typeArguments)
                 // Products are renamed during rewriting. Variants keep their name,
                 // so the analyzer will still try an exact function signature first.
                 if (owner != null && expression.name in templateTypes) return owner
@@ -669,6 +687,7 @@ class TemplateInstantiator(
             val path = activeTypes.values + typeName
             fail("Recursive type specialization: ${path.joinToString(" -> ")}")
         }
+        if (!typeNames.add(typeName)) collision("type", typeName, template)
         activeTypes[template.name] = typeName
         val generated = try {
             instantiateTypeDeclaration(template, typeName, mapping)
@@ -776,21 +795,9 @@ class TemplateInstantiator(
             expression = node.expression?.let { transformExpression(it, Scope(), rewriteContext) },
         ).atLocationOf(node)
 
-    private fun addFunctionOrAbort(
-        functions: MutableList<FunctionDeclAstNode>,
-        function: FunctionDeclAstNode,
-    ) {
-        val signature = FunctionSignature(function.arguments.map { it.scopeType() }, function.result)
-        ensureNameAvailable(function.name, signature)
-        signaturesByName[function.name] = signature
-        functions.add(function)
-    }
-
-    private fun ensureNameAvailable(name: String, signature: FunctionSignature) {
-        val existing = signaturesByName[name] ?: return
-        if (existing != signature) {
-            fail("Generated function name collision for $name")
-        }
+    private fun collision(kind: String, name: String, declaration: ASTNode): Nothing {
+        val message = "Generated $kind name collision for $name"
+        throw InstantiationAbort(ASTError(message, specializationNameCollisionAt = declaration.location))
     }
 
     private fun fail(message: String): Nothing =

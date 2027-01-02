@@ -24,7 +24,7 @@ import org.nnezh.lexer.Token
 import org.nnezh.typedast.NodeOrigin
 import org.nnezh.typedast.SourceSpan
 
-private val builtInParameterCounts = with(TypeNames) {
+internal val builtInParameterCounts = with(TypeNames) {
     listOf(INT, LONG, DOUBLE, STRING, BOOLEAN, UNIT).associateWith { 0 } + (ARRAY to 1)
 }
 
